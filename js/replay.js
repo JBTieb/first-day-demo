@@ -8,10 +8,11 @@ const sector = (r, angle, color, opacity) => {
   const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color, vertexColors: true, transparent: true, opacity, depthWrite: false, side: THREE.DoubleSide, toneMapped: false })); m.rotation.set(-Math.PI / 2, 0, 0, 'YXZ'); m.position.y = 0.06; m.renderOrder = 5; return m;
 };
 
+const L = new THREE.Vector3(), R = new THREE.Vector3();
 export class Replay {
   constructor(o) {
     Object.assign(this, o); const g = this.group = new THREE.Group(); g.visible = false; this.scene.add(g);
-    this.me = person({ push: true }); this.me.traverse(m => { m.castShadow = false; }); g.add(this.me);
+    this.me = person(); this.me.traverse(m => { m.castShadow = false; }); g.add(this.me);
     const halo = new THREE.Mesh(new THREE.RingGeometry(0.46, 0.6, 36), new THREE.MeshBasicMaterial({ color: this.site.accent, transparent: true, depthWrite: false, toneMapped: false })); halo.rotation.x = -Math.PI / 2; halo.position.y = 0.05; halo.renderOrder = 6; this.me.add(halo);
     this.cone = sector(6.5, 1.15, '#2f8cff', 0.75); g.add(this.cone); this.truckCone = sector(6.5, 0.9, '#ff3038', 0.8); g.add(this.truckCone);
     this.ring = new THREE.Mesh(new THREE.RingGeometry(0.86, 1, 48), new THREE.MeshBasicMaterial({ color: '#e0333a', transparent: true, depthTest: false, depthWrite: false, toneMapped: false })); this.ring.rotation.x = -Math.PI / 2; this.ring.renderOrder = 9; g.add(this.ring);
@@ -35,13 +36,15 @@ export class Replay {
   stop() { this.group.visible = false; this.world.top.visible = true; this.renderer.clippingPlanes = []; this.scene.fog.near = 26; this.scene.fog.far = 78; this.$('#replay').hidden = true; this.$('#replay .card').classList.remove('on'); }
   apply(i) {
     const a = this.rec[Math.floor(i)], b = this.rec[Math.min(this.rec.length - 1, Math.floor(i) + 1)], k = i % 1, x = lerp(a.x, b.x, k), z = lerp(a.z, b.z, k), dx = b.x - a.x, dz = b.z - a.z, yaw = a.yaw + wrap(b.yaw - a.yaw) * k;
-    this.me.position.set(x, 0, z); const body = Math.hypot(dx, dz) > 0.03 ? Math.atan2(-dx, -dz) : yaw; this.me.rotation.y += wrap(body - this.me.rotation.y) * 0.25; this.cone.position.set(x, 0.06, z); this.cone.rotation.y = yaw;
-    this.trucks.forEach((t, n) => { const p = a.trucks[n], q = b.trucks[n]; t.obj.visible = !!p; if (p) t.obj.position.set(q ? lerp(p[0], q[0], k) : p[0], 0, q ? lerp(p[1], q[1], k) : p[1]); });
-    const h = this.world.helper, p = a.help; h.visible = !!p; if (p) { const q = b.help || p; h.position.set(lerp(p[0], q[0], k), 0, lerp(p[1], q[1], k)); h.rotation.y = p[2] + wrap(q[2] - p[2]) * k; }
+    this.me.position.set(x, 0, z); const push = a.me && !a.box && Math.hypot(a.x - a.cart[0], a.z - a.cart[1]) < 0.05, body = push ? a.cart[2] : a.box || Math.hypot(dx, dz) <= 0.03 ? yaw : Math.atan2(-dx, -dz); this.me.userData.look(L.set(x - Math.sin(yaw) * 4, 1.3, z - Math.cos(yaw) * 4));   // your body behind the cart, your head where you looked
+    this.me.rotation.y += wrap(body - this.me.rotation.y) * 0.25; this.cone.position.set(x, 0.06, z); this.cone.rotation.y = yaw;
+    this.trucks.forEach((t, n) => { const p = a.trucks[n], q = b.trucks[n]; t.obj.visible = !!p; if (p) t.obj.position.set(q ? lerp(p[0], q[0], k) : p[0], 0, q ? lerp(p[1], q[1], k) : p[1]); if (p) { const u = t.obj.userData.driver; if (t.cfg.reversing && p[2] > 0.05) { u.rest(); u.look(L.set(t.obj.position.x + t.dir.x * 5 - t.dir.z, 1.2, t.obj.position.z + t.dir.z * 5 + t.dir.x)); } else if (t.cfg.reversing && i > 5 && p[2] < 0.05) { u.look(L.set(x, 1.6, z)); u.wave(this.clock); } else u.look(null); } });
+    const mix = (p, q, n) => lerp(p[n], q[n], k), hold = (who, p, q) => { if (!p) { who.userData.grab(null, null, 0); return; } q = q || p; who.userData.grab(L.set(mix(p, q, 0), mix(p, q, 1), mix(p, q, 2)), R.set(mix(p, q, 3), mix(p, q, 4), mix(p, q, 5)), mix(p, q, 6)); }; hold(this.me, a.me, b.me);
+    const h = this.world.helper, p = a.help; h.visible = !!p; if (p) { const q = b.help || p; h.position.set(lerp(p[0], q[0], k), 0, lerp(p[1], q[1], k)); h.rotation.y = p[2] + wrap(q[2] - p[2]) * k; hold(h, a.him, b.him); }
     const cart = this.world.cart, c = a.cart, d = b.cart; cart.position.set(lerp(c[0], d[0], k), 0, lerp(c[1], d[1], k)); cart.rotation.y = c[2] + wrap(d[2] - c[2]) * k;
     for (const m of this.boxes) {   // on the shelf, in your hands, or on the cart
-      const u = m.userData, on = i >= u.placedAt, held = !on && i >= u.takenAt; m.visible = true;
-      if (on) { if (m.parent !== cart) cart.add(m); m.position.copy(u.slot.p); m.rotation.set(0, u.slot.y, 0); } else { if (m.parent === cart) this.world.group.add(m); if (held) { m.position.set(x - Math.sin(yaw) * 0.55, 1.15, z - Math.cos(yaw) * 0.55); m.rotation.set(0, yaw, 0); } else { m.position.copy(u.home.p); m.rotation.set(0, u.home.y, 0); } }
+      const u = m.userData, n = a.box?.[0] === this.boxes.indexOf(m) ? a.box : null, on = !n && i >= u.placedAt; m.visible = true; if (on) { if (m.parent !== cart) cart.add(m); m.position.copy(u.slot.p); m.rotation.set(0, u.slot.y, 0); continue; }
+      if (m.parent === cart) this.world.group.add(m); if (n) { const q = b.box?.[0] === n[0] ? b.box : n; m.position.set(mix(n, q, 1), mix(n, q, 2), mix(n, q, 3)); m.rotation.set(0, n[4] + wrap(q[4] - n[4]) * k, 0); } else { m.position.copy(u.home.p); m.rotation.set(0, u.home.y, 0); }
     }
     this.world.openDoor.position.y = lerp(a.dock, b.dock, k); this.dots.count = Math.max(1, this.trail.filter(p => p.i <= i).length);
   }
@@ -50,9 +53,9 @@ export class Replay {
   }
   next() { if (!this.held) return; this.held = null; this.k++; this.$('#replay .card').classList.remove('on'); if (this.k >= this.stops.length) { this.playing = false; this.$('#replay').hidden = true; this.onEnd(); } }
   step(dt, idle) {
-    this.clock += dt; const s = this.stops[this.k], portrait = this.camera.aspect < 1;
+    this.clock += dt; this.me.userData.tick(dt); this.world.helper.userData.tick(dt); for (const t of this.trucks) t.obj.userData.driver.tick(dt); const s = this.stops[this.k], portrait = this.camera.aspect < 1;
     if (this.playing && !this.held && s) {
-      const left = s.f - this.i, speed = 10 * (s.truck != null && left < 22 ? 1.4 : clamp(left / 12, 2, 7.5)); this.i = Math.min(s.f, this.i + speed * dt); this.apply(this.i); this.me.userData.walk(dt, this.rec[Math.floor(this.i)].v > 0.2 ? 1.6 : 0); if (this.i >= s.f) this.hold(s);
+      const left = s.f - this.i, speed = 10 * (s.truck != null && left < 22 ? 1.4 : clamp(left / 12, 2, 7.5)); this.i = Math.min(s.f, this.i + speed * dt); this.apply(this.i); if (this.i >= s.f) this.hold(s);
     }
     const h = this.held, near = s && s.f - this.i < 25, tr = near && s?.truck >= 0 && s.truck != null ? this.trucks[s.truck] : null; this.truckCone.visible = !!tr?.obj.visible && tr.cfg.load !== false && !idle; this.ring.visible = !!(h?.focus) && !idle; this.cone.visible = !idle;
     if (tr) { this.truckCone.position.set(tr.obj.position.x, 0.07, tr.obj.position.z); this.truckCone.rotation.y = tr.yaw + (tr.cfg.reversing ? Math.PI : 0); }

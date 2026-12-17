@@ -14,12 +14,13 @@ export default {
   docks: [{ x: 10, state: 'closed' }, { x: 18, state: 'closed' }, { x: 26, state: 'trailer' }, { x: 34, state: 'open' }],
 
   // The walk: you follow it by itself. `free` = how far you may step left and right of it (metres), standard 0.45.
+  // At a pick the free side is smaller: there must be room to stand between the rack and the cart.
   // Named points are used by the situations below.
   path: [
-    { id: 'start', x: 1.6, z: 32.7 }, { id: 'gear', x: 1.6, z: 31.4 }, { id: 'film', x: 1.6, z: 29.5 }, { id: 'line1', x: 1.6, z: 24.9 }, { id: 'c1', x: 1.6, z: 22.4 },
-    { x: 1.6, z: 19.8 }, { x: 8, z: 19.8, free: [0.4, 0.2] }, { id: 'pick1', x: 8, z: 15.2, free: [0.85, 0.85] }, { id: 'rack', x: 8, z: 10.9, free: [0.85, 0.85] }, { id: 'pick2', x: 8, z: 9.2, free: [0.85, 0.85] },
-    { id: 'line2', x: 8, z: 5.5, free: [0.85, 0.85] }, { id: 'c2', x: 8, z: 3.5 }, { x: 8, z: 1.6 }, { id: 'exit', x: 12.5, z: 1.6, free: [0.1, 0.3] }, { id: 'pick3', x: 17.2, z: 1.6, free: [0.1, 0.3] },
-    { x: 19.6, z: 1.6, free: [0.2, 0.3] }, { id: 'pick4', x: 19.6, z: 12, free: [0.85, 0.85] }, { id: 'load', x: 19.6, z: 14.8, free: [0.85, 0.85] }, { id: 'line3', x: 19.6, z: 20.1, free: [0.85, 0.85] }, { id: 'c3', x: 19.6, z: 22.4 },
+    { id: 'start', x: 1.6, z: 32.7 }, { id: 'gear', x: 1.6, z: 31.4, free: [-0.12, 0.45] }, { id: 'film', x: 1.6, z: 29.5 }, { id: 'line1', x: 1.6, z: 24.9 }, { id: 'c1', x: 1.6, z: 22.4 },
+    { x: 1.6, z: 19.8 }, { x: 8, z: 19.8, free: [0.4, 0.2] }, { id: 'pick1', x: 8, z: 15.2, free: [0.85, 0.35] }, { id: 'rack', x: 8, z: 10.9, free: [0.85, 0.85] }, { id: 'pick2', x: 8, z: 9.2, free: [0.35, 0.85] },
+    { id: 'line2', x: 8, z: 5.5, free: [0.85, 0.85] }, { id: 'c2', x: 8, z: 3.5 }, { x: 8, z: 1.6 }, { id: 'exit', x: 12.5, z: 1.6, free: [0.1, 0.3] }, { id: 'pick3', x: 17.2, z: 1.6, free: [-0.08, 0.15] },
+    { x: 19.6, z: 1.6, free: [0.2, 0.3] }, { id: 'pick4', x: 19.6, z: 10.635, free: [0.1, 0.1] }, { id: 'load', x: 19.6, z: 14.8, free: [0.85, 0.85] }, { id: 'line3', x: 19.6, z: 20.1, free: [0.85, 0.85] }, { id: 'c3', x: 19.6, z: 22.4 },
     { x: 19.6, z: 25.8 }, { id: 'line4', x: 23.2, z: 25.8 }, { id: 'c4', x: 26, z: 25.8 }, { x: 31.4, z: 25.8 },
     { id: 'pick5', x: 34, z: 29 }, { id: 'desk', x: 38.4, z: 26.4 },
   ],

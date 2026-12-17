@@ -103,6 +103,7 @@ export function buildWorld(scene, site) {
   flat.box(M.skylight, W - 4, 0.9, 0.06, W / 2, H - 0.9, 0.04);
 
   /* ---- racks ---- */
+  const solids = [], block = (kind, w, h, d, x, y, z, ry = 0) => solids.push({ kind, w, h, d, x, y, z, ry });   // everything a box or an arm may not go through; used by tools/clip.mjs
   const aabbs = [], len = racks.bays * racks.bay, Z0 = racks.z0, Z1 = Z0 + len, dmg = site.hazards.rack, ld = site.hazards.load, pallets = [];
   const reserved = new Set(site.picks.filter(p => p.bay != null).map(p => `${p.row}.${p.side}.${p.bay}.${p.slot}.0`));
   racks.rowsX.forEach((x0, row) => {
@@ -113,11 +114,11 @@ export function buildWorld(scene, site) {
         const z = Z0 + b * racks.bay, bent = row === dmg.row && side === dmg.side && Math.abs(z - dmg.z) < 0.1;
         for (const x of [xa + 0.05, xb - 0.05]) {
           const front = Math.abs(x - face) < 0.1; if (bent && front) continue;
-          solid.box(up, 0.1, H - 1.6, 0.09, x, (H - 1.6) / 2, z); if (front) solid.box(M.yellow, 0.16, 0.45, 0.2, x + out * 0.06, 0.225, z);
+          solid.box(up, 0.1, H - 1.6, 0.09, x, (H - 1.6) / 2, z); block('post', 0.1, H - 1.6, 0.09, x, (H - 1.6) / 2, z); if (front) block('guard', 0.16, 0.45, 0.2, x + out * 0.06, 0.225, z); if (front) solid.box(M.yellow, 0.16, 0.45, 0.2, x + out * 0.06, 0.225, z);
         }
         for (let y = 0.8, i = 0; y < H - 1.8; y += 1.1, i++) solid.box(M.blue, racks.depth - 0.1, 0.035, 0.035, (xa + xb) / 2, y, z, 0, 0, (i % 2 ? 1 : -1) * 0.75);
       }
-      for (const y of racks.levels.slice(1)) for (let b = 0; b < racks.bays; b++) for (const x of [xa + 0.05, xb - 0.05]) solid.box(M.orange, 0.05, 0.13, racks.bay - 0.09, x, y - 0.07, Z0 + (b + 0.5) * racks.bay);
+      for (const y of racks.levels.slice(1)) for (let b = 0; b < racks.bays; b++) for (const x of [xa + 0.05, xb - 0.05]) { solid.box(M.orange, 0.05, 0.13, racks.bay - 0.09, x, y - 0.07, Z0 + (b + 0.5) * racks.bay); block('beam', 0.05, 0.13, racks.bay - 0.09, x, y - 0.07, Z0 + (b + 0.5) * racks.bay); }
       racks.levels.forEach((y, l) => { for (let b = 0; b < racks.bays; b++) for (let s = 0; s < 3; s++) if (!reserved.has(`${row}.${side}.${b}.${s}.${l}`) && r() >= 0.07 && !(row === ld.row && side === ld.side && b === ld.bay && s === ld.slot && l === 1)) pallets.push({ x: (xa + xb) / 2, y, z: Z0 + b * racks.bay + 0.51 + s * 0.89, l }); });
     }
     const lt = std('#fff', { map: T.sign('ABCDEF'[row], { bg: '#eef1f2', fg: '#10202b', size: 190 }) });
@@ -177,19 +178,19 @@ export function buildWorld(scene, site) {
   for (const p of site.picks) {
     if (p.bay != null) {
       const x0 = racks.rowsX[p.row] + p.side * (racks.depth + racks.gap), cx = x0 + racks.depth / 2, z = Z0 + p.bay * racks.bay + 0.51 + p.slot * 0.89, out = p.side ? 1 : -1;
-      palletGeo(solid, M.wood, cx, 0, z, 1.0, 0.8);
+      const two = p.kg > site.lift.alone; palletGeo(solid, M.wood, cx, 0, z, 1.0, 0.8); block('pallet', 1.0, 0.145, 0.8, cx, 0.0725, z);
       for (let y = 0; y < 3; y++) for (let a = 0; a < 2; a++) for (let c = 0; c < 2; c++) { if ((p.low || y === 2) && (a === 1) === (out === 1)) continue; lists[0].push({ x: cx - 0.245 + a * 0.49, y: 0.15 + 0.36 * (y + 0.5), z: z - 0.2 + c * 0.4, w: 0.48, h: 0.35, d: 0.39 }); }
-      picks[p.id] = { ...p, look: new THREE.Vector3(cx + out * 0.25, 1.06, z), boxes: [target(0.46, 0.3, 0.37, p.kg ? T.weightBox(p.kg, p.kg > site.lift.alone) : brown, cx + out * 0.24, p.low ? 0.3 : 1.02, z - 0.02)] }; if (p.low) picks[p.id].look.y = 0.12;
+      picks[p.id] = { ...p, look: new THREE.Vector3(cx + out * 0.25, 1.06, z), out: { x: out, z: 0 }, boxes: [target(two ? 0.37 : 0.46, 0.3, two ? 0.46 : 0.37, p.kg ? T.weightBox(p.kg, two) : brown, cx + out * (two ? 0.285 : 0.24), p.low ? 0.3 : 1.02, z - 0.02)] }; if (p.low) picks[p.id].look.y = 0.12;
       label(p.label, 0.5, 0.2, x0 + (p.side ? racks.depth : 0) + out * 0.03, 1.87, z, out * Math.PI / 2);
     } else if (p.shelf) {
       const x = p.shelf.x, set = ['dot', 'star', 'tri', 'square', 'tri', 'star', 'star', 'dot', 'square', 'tri', 'square', 'dot'], boxes = [], maps = {};
-      for (const s of [-0.62, 0.62]) for (const z of [0.08, 0.52]) solid.box(M.steel, 0.05, 2.2, 0.05, x + s, 1.1, z);
-      for (let q = 0; q < 5; q++) solid.box(M.steel, 1.3, 0.035, 0.5, x, 0.48 + q * 0.43, 0.3);
-      set.forEach((k, i) => { const b = target(0.31, 0.3, 0.36, maps[k] ||= T.shapeBox(k), x - 0.38 + (i % 3) * 0.38, 0.65 + Math.floor(i / 3) * 0.43, 0.33); b.userData.shape = k; boxes.push(b); });
-      label(p.label, 0.8, 0.32, x, 2.5, 0.06, 0); picks[p.id] = { ...p, want: 'star', look: new THREE.Vector3(x, 1.3, 0.3), boxes };
+      for (const s of [-0.62, 0.62]) for (const z of [0.08, 0.52]) { solid.box(M.steel, 0.05, 2.2, 0.05, x + s, 1.1, z); block('shelf post', 0.05, 2.2, 0.05, x + s, 1.1, z); }
+      for (let q = 0; q < 5; q++) { solid.box(M.steel, 1.3, 0.035, 0.5, x, 0.48 + q * 0.43, 0.3); block('shelf', 1.3, 0.035, 0.5, x, 0.48 + q * 0.43, 0.3); }
+      set.forEach((k, i) => { const b = target(0.31, 0.3, 0.31, maps[k] ||= T.shapeBox(k), x - 0.38 + (i % 3) * 0.38, 0.65 + Math.floor(i / 3) * 0.43, 0.355); b.userData.shape = k; boxes.push(b); });
+      label(p.label, 0.8, 0.32, x, 2.5, 0.06, 0); picks[p.id] = { ...p, want: 'star', out: { x: 0, z: 1 }, look: new THREE.Vector3(x, 1.3, 0.3), boxes };
     } else {
-      const b = target(0.55, 0.42, 0.45, brown, p.dock.x, 0.21, p.dock.z, 0.3), sh = shadowBlob(0.9, 0.8); sh.position.y = -0.2; b.add(sh);
-      picks[p.id] = { ...p, look: new THREE.Vector3(p.dock.x, 1.0, p.dock.z), boxes: [b] };
+      const b = target(0.55, 0.42, 0.45, brown, p.dock.x, 0.21, p.dock.z, Math.PI / 2 - 0.3), sh = shadowBlob(0.9, 0.8); sh.position.y = -0.2; b.add(sh);
+      picks[p.id] = { ...p, out: { x: Math.cos(b.rotation.y), z: -Math.sin(b.rotation.y) }, look: new THREE.Vector3(p.dock.x, 1.0, p.dock.z), boxes: [b] };
     }
   }
 
@@ -197,7 +198,7 @@ export function buildWorld(scene, site) {
   const G = site.gear, gear = { look: new THREE.Vector3(G.x + 0.2, 1.1, G.z), items: [], ticks: {} }; {
     const b = new Builder(), need = [...G.hang, ...G.floor].filter(i => i.ok).map(i => i.id), hit = (it, w, h, d, x, y, z, obj, name) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshBasicMaterial()); m.visible = false; m.position.set(x, y, z); Object.assign(m.userData, { item: it.id, ok: !!it.ok, obj, home: obj.position.clone() }); group.add(m); gear.items.push(m); };
     b.rbox(M.wood, 0.03, 0.12, 1.7, 0.01, G.x + 0.035, 1.78, G.z); b.rbox(M.wood, 0.42, 0.05, 1.7, 0.015, G.x + 0.24, 0.45, G.z); for (const s of [-0.78, 0.78]) b.box(M.dark, 0.36, 0.43, 0.04, G.x + 0.22, 0.215, G.z + s);
-    G.hang.forEach((it, i) => { const z = G.z + 0.56 - i * 0.56, o = makeGear(it.id); b.cyl(M.steel, 0.01, 0.01, 0.14, G.x + 0.1, 1.77, z, 0, 0, Math.PI / 2 + 0.25); o.position.set(G.x + 0.14, 1.77, z); o.rotation.y = Math.PI / 2; group.add(o); const small = it.id === 'phones'; hit(it, 0.25, small ? 0.34 : 0.78, small ? 0.34 : 0.5, G.x + 0.16, small ? 1.67 : 1.36, z, o); });
+    G.hang.forEach((it, i) => { const z = G.z + 0.56 - i * 0.56, o = makeGear(it.id); b.cyl(M.steel, 0.01, 0.01, 0.14, G.x + 0.1, 1.77, z, 0, 0, Math.PI / 2 + 0.25); o.position.set(G.x + 0.14, 1.77, z); o.rotation.y = Math.PI / 2; group.add(o); const small = it.id === 'phones'; if (!small) { const h = makeGear(it.id, true); h.position.copy(o.position); h.rotation.y = Math.PI / 2; group.add(h); } hit(it, 0.25, small ? 0.34 : 0.78, small ? 0.34 : 0.5, G.x + 0.16, small ? 1.67 : 1.36, z, o); });
     G.floor.forEach((it, i) => { const z = G.z + 0.36 - i * 0.72, o = makeGear(it.id); o.position.set(G.x + 0.26, 0.475, z); o.rotation.y = -0.35; group.add(o); hit(it, 0.42, 0.34, 0.5, G.x + 0.28, 0.62, z, o); });
     const w = 0.34; need.forEach((id, i) => { const z = G.z + ((need.length - 1) / 2 - i) * (w + 0.03); plane(w, w, basicMap(T.gearSign([id])), G.x + 0.02, 2.1, z, Math.PI / 2); const t = plane(0.15, 0.15, new THREE.MeshBasicMaterial({ map: T.sign('✓', { bg: '#17a35b', fg: '#fff', size: 200 }) }), G.x + 0.03, 2.0, z - 0.12, Math.PI / 2); t.visible = false; gear.ticks[id] = t; });
     group.add(b.build());
@@ -268,7 +269,7 @@ export function buildWorld(scene, site) {
   lists.forEach((list, k) => {
     const im = new THREE.InstancedMesh(cg, std('#ffffff', { map: T.carton(k), roughness: k === 3 ? 0.3 : 0.85 }), list.length);
     list.forEach((c, i) => { o.position.set(c.x, c.y, c.z); o.rotation.set(0, (c.ry || 0) + (c.rot ? Math.PI : 0), 0); o.scale.set(c.w, c.h, c.d); o.updateMatrix(); im.setMatrixAt(i, o.matrix); col.setScalar(Math.min(1.1, c.tint ?? 1)); im.setColorAt(i, col); });
-    im.castShadow = im.receiveShadow = true; group.add(im);
+    im.castShadow = im.receiveShadow = true; group.add(im); for (const c of list) block('carton', c.w, c.h, c.d, c.x, c.y, c.z, c.ry || 0);
   });
   group.add(solid.build());
 
@@ -288,5 +289,11 @@ export function buildWorld(scene, site) {
   site.fine.forEach((f, i) => { const big = f.key === 'Dock' ? 2.6 : f.key === 'Load' ? 1 : 0.7; proxy('fine' + i, big, big, big, f.x, f.y, f.z, f.key, null, true); });
   const cart = makeCart(); group.add(cart);
 
-  return { group, top, aabbs, picks, gear, helper, cart, hazards: hz, proxies, openDoor, dayLight, colleagues: [packer, other] };
+  for (const p of pallets) block('pallet', 1.0, 0.145, 0.8, p.x, p.y + 0.0725, p.z);
+  let clock = 0; const kl = new THREE.Vector3(), kr = new THREE.Vector3();
+  const live = (dt, you) => {   // your colleague at the desk types and looks up when you come near
+    clock += dt; const busy = Math.sin(clock * 0.5) > -0.5; kl.set(41.33, 1.035 + (busy ? Math.abs(Math.sin(clock * 9)) * 0.018 : 0), 26.02); kr.set(41.33, 1.035 + (busy ? Math.abs(Math.sin(clock * 7.3 + 1)) * 0.018 : 0), 25.76); packer.userData.grab(kl, kr, 1);
+    for (const p of [packer, other]) { const near = you && Math.hypot(you.x - p.position.x, you.z - p.position.z) < 6.5; p.userData.look(near ? you : p === packer ? desk : null); p.userData.tick(dt); }
+  }, desk = new THREE.Vector3(41.17, 1.4, 25.6);
+  return { live, group, top, aabbs, solids, picks, gear, helper, cart, hazards: hz, proxies, openDoor, dayLight, colleagues: [packer, other] };
 }

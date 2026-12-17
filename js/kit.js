@@ -61,3 +61,12 @@ export function floorDecal(tex, w, d, x, z, yaw = 0, o = {}) {
   m.position.set(x, o.y ?? 0.006, z); m.receiveShadow = true; m.renderOrder = 1;
   return m;
 }
+
+// Arm or leg with a bend in the middle: places two bones (both hang down their own -y) so that the end lands on `to`.
+// `pole` is the direction the elbow or knee points. Returns how far the target is out of reach.
+const kt = new THREE.Vector3(), ks = new THREE.Vector3(), kk = new THREE.Vector3(), ke = new THREE.Vector3(), DOWN = new THREE.Vector3(0, -1, 0);
+export function twoBone(upper, lower, from, to, pole, l1, l2, joint, end) {
+  kt.copy(to).sub(from); const far = kt.length(), d = clamp(far, 0.08, l1 + l2 - 0.002); kt.normalize(); const a = Math.acos(clamp((l1 * l1 + d * d - l2 * l2) / (2 * l1 * d), -1, 1));
+  ks.copy(pole).addScaledVector(kt, -pole.dot(kt)).normalize(); kk.copy(kt).multiplyScalar(Math.cos(a)).addScaledVector(ks, Math.sin(a)); upper.position.copy(from); upper.quaternion.setFromUnitVectors(DOWN, kk);
+  kk.multiplyScalar(l1).add(from); ke.copy(kt).multiplyScalar(d).add(from); lower.position.copy(kk); lower.quaternion.setFromUnitVectors(DOWN, ks.copy(ke).sub(kk).normalize()); joint?.copy(kk); end?.copy(ke); return Math.max(0, far - (l1 + l2));
+}

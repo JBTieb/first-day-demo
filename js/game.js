@@ -64,10 +64,10 @@ const boxesTotal = boxes.filter(b => !b.userData.shape).length + site.picks.redu
 
 function homeBox(b) { const u = b.userData; world.group.add(b); b.position.copy(u.home.p); b.rotation.set(0, u.home.y, 0); b.visible = true; b.castShadow = true; u.edge.visible = false; b.material.emissiveIntensity = 0; u.taken = false; }
 function reset() {
-  P = { s: 0, o: 0, v: 0, vo: 0, hold: false, joy: 0, yaw: heading(0), pitch: -0.05, look: -9, turned: 0, bob: 0, lastStep: 0, frozen: false, min: 0, cartYaw: heading(0), dip: 0, off: null };
-  lifts = {}; liftAt = null; liftBad = null; world.helper.visible = false; world.helper.userData.rest(); for (const { userData: u } of world.gear.items) { u.worn = false; u.obj.visible = true; u.obj.position.copy(u.home); u.obj.scale.setScalar(1); } for (const k in world.gear.ticks) world.gear.ticks[k].visible = false; world.gear.items.forEach(m => { const u = m.userData; u.yaw ??= u.obj.rotation.y; u.obj.rotation.y = u.yaw; });
+  P = { s: 0, o: 0, v: 0, vo: 0, hold: false, joy: 0, yaw: heading(0), pitch: -0.05, look: -9, turned: 0, bob: 0, lastStep: 0, frozen: false, min: 0, cartYaw: heading(0), dip: 0, lean: 0, off: null }; carry = null; falling = null; handOn = 1;
+  lifts = {}; liftAt = null; liftBad = null; world.helper.visible = false; world.helper.userData.rest(); world.helper.userData.look(null); for (const { userData: u } of world.gear.items) { u.worn = false; u.obj.visible = true; u.obj.position.copy(u.home); u.obj.scale.setScalar(1); } for (const k in world.gear.ticks) world.gear.ticks[k].visible = false; world.gear.items.forEach(m => { const u = m.userData; u.yaw ??= u.obj.rotation.y; u.obj.rotation.y = u.yaw; });
   gates = [{ id: 'gear', s: sAt('gear'), type: 'gear', look: world.gear.look }, { id: 'film', s: sAt('film'), type: 'film' }, ...site.picks.map(p => ({ id: p.id, s: sAt(p.id), type: 'pick', pick: world.picks[p.id] })), { id: 'desk', s: total - 0.02, type: 'end' }]; gate = null;
-  results = {}; marks = {}; rec = []; recT = 0; playT = 0; reported = new Set(); boxesDone = 0; tweens = []; hands.visible = false; cart.userData.hands.visible = true;
+  results = {}; marks = {}; rec = []; recT = 0; playT = 0; reported = new Set(); boxesDone = 0; tweens = []; hands.visible = false;
   for (const c of crossings) { Object.assign(c, { state: 'wait', stop: 0, near: false, done: false, min: 99 }); resetTruck(c.truck); }
   Object.assign(behind, { state: 'wait', min: 99, seen: false, atShelf: false }); resetTruck(behind.truck);
   for (const p of Object.values(world.picks)) p.left = p.count || 1; for (const b of boxes) { homeBox(b); b.userData.takenAt = b.userData.placedAt = 1e9; }
@@ -179,34 +179,134 @@ function report(id) {
 function closeDock() { audio.door(); tween(1.5, k => { world.openDoor.position.y = 3.05 * (1 - ease(k)); }, () => { world.dayLight.visible = false; }); }
 function finishGate() { gate.done = true; gate = null; hint(''); scanner(); }
 
-/* ---- lifting a box: step up to it, bend, lift, turn, put it on the cart ---- */
-const HOLD = new THREE.Vector3(0, -0.4, -0.64), qa = new THREE.Quaternion(), qb = new THREE.Quaternion(), UP = new THREE.Vector3(0, 1, 0), wp = new THREE.Vector3();
-const nearest = (yaw, ref, part = Math.PI / 2) => ref + Math.round(wrap(yaw - ref) / part) * part;   // turn a box as little as possible
-const width = (b, rel) => { const g = b.geometry.parameters, c = Math.abs(Math.cos(rel)), s = Math.abs(Math.sin(rel)); return (c > s ? g.width : g.depth) / 2; };
-let carry = null, lifts = {}, liftAt = null, liftBad = null;   // { b, yaw, k: 0 = still on the shelf .. 1 = in your hands .. 2 = on the cart }
+/* ---- lifting: everything below moves your feet, the box and the hands; the body follows from where the hands have to be ----
+   stage: reach (walk up, bend, take hold) > pull (slide it out) > lift (straighten your legs) > carry (turn with your feet) > place > go */
+let carry = null, falling = null, lifts = {}, liftAt = null, liftBad = null, handOn = 1;   // handOn: how much you hold the handle of the cart
+const V3 = THREE.Vector3, gl = new V3(), gr = new V3(), hl = new V3(), hr = new V3(), wp = new V3(), qa = new THREE.Quaternion(), CHEST = 1.2, SHOULDER = 0.31;
+const base = () => beside(at(P.s), heading(P.s), P.o), feet = (x, z) => { const q = base(); P.off ||= { x: 0, z: 0 }; P.off.x = x - q.x; P.off.z = z - q.z; };
+const onCart = (x, z) => { const c = Math.cos(P.cartYaw), s = Math.sin(P.cartYaw); return { x: cart.position.x + x * c + z * s, z: cart.position.z - x * s + z * c }; };
+const span = (k, a, b) => ease(clamp((k - a) / (b - a), 0, 1)), face = (from, to) => yawTo(to.x - from.x, to.z - from.z);
+function seq(steps, end) { const [f, ...rest] = steps; if (!f) { end?.(); return; } const [dur, fn, done] = f(); tween(dur, fn, () => { done?.(); seq(rest, end); }); }   // each step looks at the situation when it starts
+function route(...p) {   // a walked line with rounded corners: at(0..1)
+  const l = [0]; for (let i = 1; i < p.length; i++) l.push(l[i - 1] + Math.hypot(p[i].x - p[i - 1].x, p[i].z - p[i - 1].z));
+  const len = l.at(-1), raw = d => { d = clamp(d, 0, len); let i = 1; while (i < p.length - 1 && l[i] < d) i++; const t = (d - l[i - 1]) / Math.max(1e-6, l[i] - l[i - 1]); return { x: lerp(p[i - 1].x, p[i].x, t), z: lerp(p[i - 1].z, p[i].z, t) }; };
+  return { len, at(k) { let x = 0, z = 0; for (let i = -2; i <= 2; i++) { const q = raw(k * len + i * 0.07 * clamp(Math.min(k, 1 - k) * 8, 0, 1)); x += q.x / 5; z += q.z / 5; } return { x, z }; } };
+}
+function step2(x, z, every = 0.62) { const a = here(); feet(x, z); P.bob += Math.hypot(x - a.x, z - a.z); if (P.bob - P.lastStep > every) { P.lastStep = P.bob; audio.step(); } }
+const around = to => { const x = to.x - cart.position.x, z = to.z - cart.position.z, c = Math.cos(P.cartYaw), s = Math.sin(P.cartYaw), side = x * c - z * s > 0 ? 1 : -1; return x * s + z * c < 0.1 ? [onCart(side * 0.6, -0.02), to] : [to]; };   // past the end of the handle, not through it
+const stride = (r, k) => { const q = r.at(k); step2(q.x, q.z); };
+// where two hands hold a box, seen by somebody who looks at it in direction f: g = 0 by the front corners (neighbours in the way) .. 1 by the sides
+function grips(c, l, r) {
+  const { f, g, w, d, h, p } = c, s = Math.sin(f), o = Math.cos(f), side = lerp(w / 2 - 0.045, w / 2 + 0.042, clamp(g * 2.5, 0, 1)), near = lerp(d / 2 + 0.034, d * 0.16, clamp(g * 1.7 - 0.7, 0, 1)), y = p.y - h * 0.2;
+  l.set(p.x - o * side + s * near, y, p.z + s * side + o * near); r.set(p.x + o * side + s * near, y, p.z - s * side + o * near);
+}
+// two people: one at each end of the box. a = the direction from the box to this person, n = the side of the box that came out of the rack first
+function endGrips(c, a, l, r) {
+  const { g, p } = c, n = { x: c.nx, z: c.nz }, k = clamp(g * 2, 0, 1), m = clamp(g * 2 - 1, 0, 1), pt = (v, u, t) => v.set(p.x + a.x * u + n.x * t, p.y - c.h * 0.3, p.z + a.z * u + n.z * t);
+  const right = -a.x * n.z + a.z * n.x, one = right > 0 ? r : l, two = right > 0 ? l : r;
+  pt(one, lerp(c.L / 2 - 0.06, c.L / 2 + 0.036, k), lerp(c.W / 2 + 0.036, 0.115, m)); pt(two, c.L / 2 + 0.036, lerp(c.W / 2 - 0.07, -0.115, span(g, 0, 1)));
+}
+function pickUp(b, out) {   // what we need to know about a box to handle it
+  const q = b.geometry.parameters, f = yawTo(-out.x, -out.z), turn = wrap(b.rotation.y - f), flat = Math.abs(Math.sin(turn)) > 0.7;
+  P.frozen = true; P.v = P.vo = 0; hint(''); b.userData.edge.visible = false; b.material.emissiveIntensity = 0;
+  return carry = { b, p: b.position.clone(), f, turn, w: flat ? q.depth : q.width, d: flat ? q.width : q.depth, h: q.height, g: 0, reach: 0, stage: 'reach' };
+}
+const taken = b => { const u = b.userData; u.taken = true; u.takenAt = rec.length; b.castShadow = false; renderer.shadowMap.needsUpdate = true; audio.grab(); };
+const loaded = (b, yaw) => { const u = b.userData; carry.held = true; cart.attach(b); b.rotation.set(0, wrap(yaw - P.cartYaw), 0); u.slot = { p: b.position.clone(), y: b.rotation.y }; u.placedAt = rec.length; audio.thud(); boxesDone++; gate.pick.left--; scanner(); };
+const letGo = () => { carry = null; P.yaw = wrap(P.yaw); P.off = null; P.dip = P.lean = 0; P.frozen = false; P.look = playT; };
+function backToCart(side, z) {   // let go, straighten up and walk back behind the handle
+  const c = carry, p = gate.pick, last = p.left === 0, y0 = P.yaw, h = base(), end = last ? heading(P.s) : yawTo(p.look.x - h.x, p.look.z - h.z), turn = wrap(end - y0), r = route(here(), onCart(side * 0.66, Math.min(z, -0.42)), onCart(side * 0.6, -0.1), h); if (last) finishGate();
+  c.stage = 'go'; seq([() => [0.28, k => { c.reach = 1 - ease(k); }], () => [Math.max(0.75, r.len / 1.7), k => { stride(r, ease(k)); P.yaw = y0 + turn * span(k, 0.05, 0.85); c.pitch = last ? -0.06 : pitchTo(p.look); }]], letGo);
+}
 function takeBox(b) {
+  if (P.frozen) return;
   if (b.userData.item) { wear(b); return; }
-  const p = gate.pick, u = b.userData; if (p.kg && !gate.how) { openLift(b); return; } const help = gate.how === 'two' && world.helper;
+  const p = gate.pick, u = b.userData; if (p.kg && !gate.how) { openLift(b); return; }
   if (p.want && u.shape !== p.want) { audio.wrong(); const x = u.home.p.x; tween(0.3, k => { b.position.x = x + Math.sin(k * 25) * 0.02 * (1 - k); }); gate.wrongT = playT; return; }
-  const unsafe = gate.id === 'pick5' && !reported.has('dock'), q = here(), c = b.position, dx = c.x - q.x, dz = c.z - q.z, dist = Math.hypot(dx, dz), go = Math.max(0, dist - 0.66), off = P.off = { x: 0, z: 0 }, sx = dx / dist * go, sz = dz / dist * go;
-  const y0 = P.yaw, turn = wrap(yawTo(dx, dz) - y0), p0 = P.pitch, dip = clamp((1.12 - c.y) * 0.72, 0, 0.66), down = Math.atan2(c.y - (EYE - dip), 0.66) * 0.82, slot = cart.userData.slots[boxesDone];
-  P.frozen = true; P.v = P.vo = 0; hint(''); audio.scan(); u.edge.visible = false; b.material.emissiveIntensity = 0; if (help) tween(0.4, k => help.userData.arms(0.85 * k));
-  tween(clamp(dist / 2.5, 0.35, 1.1), k => { const e = ease(k); off.x = sx * e; off.z = sz * e; P.yaw = y0 + turn * ease(Math.min(1, k * 1.5)); P.pitch = lerp(p0, down, e); P.dip = dip * ease(clamp(k * 1.8 - 0.8, 0, 1)); hands.userData.reach = clamp(k * 2 - 1, 0, 1); if (k > 0.5 && !carry) grip(b); }, () => {
-    u.taken = true; u.takenAt = rec.length; b.castShadow = false; renderer.shadowMap.needsUpdate = true; audio.grab(); const y1 = P.yaw; carry.from = b.position.clone();
-    tween(help ? 0.85 : p.kg ? 0.75 : 0.5, k => { const e = ease(k); carry.k = e; if (help) help.userData.arms(0.85 + 0.45 * e); P.dip = dip * (1 - e); P.pitch = lerp(down, -0.3, e); }, unsafe ? () => stumble(b) : () => {
-      const w = here(), s = beside(ahead({ x: cart.position.x, z: cart.position.z }, P.cartYaw, 0.95), P.cartYaw, 0), tx = s.x, tz = s.z, home = beside(at(P.s), heading(P.s), P.o), ty = wrap(yawTo(tx - home.x, tz - home.z) - y1), tp = -0.74;
-      if (help) { const c = cart.position, cz = -Math.cos(P.cartYaw), side = Math.sign(u.home.p.x - c.x); helpGo(c.x + side * 0.88, c.z - cz * slot[2], yawTo(-side, 0), 1.1); }
-      tween((help ? 0.75 : 0.5) + go * 0.14, k => { const e = ease(k); off.x = sx * (1 - e); off.z = sz * (1 - e); P.yaw = y1 + ty * e; P.pitch = lerp(-0.3, tp, ease(clamp(k * 1.6 - 0.6, 0, 1))); }, () => {
-        const size = b.geometry.parameters.height / 2; carry.start = b.position.clone(); carry.qs = b.quaternion.clone(); carry.end = new THREE.Vector3(...slot); carry.end.y += size; carry.ey = nearest(b.rotation.y, P.cartYaw, Math.PI);
-        const bend = clamp(1.05 - carry.end.y, 0, 0.6) * 0.12, lean = 0.46, down2 = -Math.atan2(EYE - bend - carry.end.y, -slot[2] - lean) * 0.86, fx = -Math.sin(P.cartYaw) * lean, fz = -Math.cos(P.cartYaw) * lean; tween(0.75, k => { carry.k = 1 + Math.max(k, 1e-4); const e = -slot[2] > 0.9 ? ease(Math.min(1, k * 1.6)) : ease(clamp((k - 0.45) / 0.55, 0, 1)); off.x = fx * e; off.z = fz * e; P.pitch = lerp(tp, down2, e); P.dip = bend * ease(clamp(k * 2 - 0.7, 0, 1)); }, () => {
-          cart.attach(b); b.position.copy(carry.end); b.rotation.set(0, carry.ey - P.cartYaw, 0); u.slot = { p: b.position.clone(), y: b.rotation.y }; u.placedAt = rec.length; audio.thud(); if (help) helpLeave(); boxesDone++; p.left--; carry = null; scanner();
-          const y2 = P.yaw, last = p.left === 0, aimAt = last ? heading(P.s) : yawTo(p.look.x - home.x, p.look.z - home.z), back = wrap(aimAt - y2), p2 = P.pitch, up = last ? -0.06 : pitchTo(p.look); if (last) finishGate();
-          tween(0.42, k => { const e = ease(k); P.yaw = y2 + back * e; P.pitch = lerp(p2, up, e); P.dip = bend * (1 - e); off.x = fx * (1 - e); off.z = fz * (1 - e); hands.userData.reach = 1 - clamp(k * 2.5, 0, 1); }, () => { P.yaw = wrap(P.yaw); P.off = null; P.frozen = false; P.look = playT; hands.visible = false; cart.userData.hands.visible = true; });
-        });
-      });
-    });
+  audio.scan(); if (gate.how === 'two') liftTogether(b); else liftAlone(b);
+}
+const standAt = (p, c, out, gap) => ({ x: p.x + out.x * (c.d / 2 + gap), z: p.z + out.z * (c.d / 2 + gap) });
+function walkUp(c, out, gap = 0.4) {   // walk to the box, bend your knees and take hold
+  const to = standAt(c.p, c, out, gap), r = route(here(), ...around(to)), y0 = P.yaw, turn = wrap(c.f - y0), dur = clamp(r.len / 1.7, 0.6, 2.4), all = dur + 0.35;
+  return [all, k => { const t = k * all; stride(r, ease(Math.min(1, t / dur))); P.yaw = y0 + turn * ease(Math.min(1, t / Math.min(0.8, dur))); c.reach = ease(clamp((t - dur + 0.3) / 0.6, 0, 1)); }];
+}
+function liftAlone(b) {
+  const p = gate.pick, out = p.out, c = pickUp(b, out), home = c.p.clone(), shelf = !!p.want, kg = p.kg, unsafe = gate.id === 'pick5' && !reported.has('dock'), slot = cart.userData.slots[boxesDone];
+  const far = p.dock ? 0 : shelf ? 0.4 : 0.45, hold = c.d / 2 + 0.2, y = CHEST + (0.3 - c.h) / 2; c.g = shelf ? 0 : 1;
+  const pull = () => {   // slide it out towards you; halfway your hands move from the corners to the sides
+    taken(b); c.stage = 'pull'; const a = here(), q = standAt({ x: home.x + out.x * far, z: home.z + out.z * far }, c, out, 0.24);
+    return [far ? (kg ? 0.65 : 0.5) : 0.01, k => { const e = ease(k), m = far ? span(k, 0.3, 1) : 0; c.p.set(home.x + out.x * far * e, home.y + 0.012 * Math.min(1, k * 4), home.z + out.z * far * e); step2(lerp(a.x, q.x, m), lerp(a.z, q.z, m)); if (shelf) c.g = span(k, 0.5, 1); }];
+  }, up = () => {   // straighten your legs, the box close to your body
+    c.stage = 'lift'; const a = c.p.clone(), q = here(), z = { x: q.x - out.x * hold, z: q.z - out.z * hold }; return [kg ? 0.85 : 0.6, k => { const e = ease(k), m = span(k, 0.25, 1); c.p.set(lerp(a.x, z.x, m), lerp(a.y, y, e), lerp(a.z, z.z, m)); }];
+  };
+  seq([() => walkUp(c, out), pull, up], () => {
+    if (unsafe) { stumble(b, hold); return; }
+    c.stage = 'carry'; const dx = cart.position.x - b.position.x, dz = cart.position.z - b.position.z, side = dx * Math.cos(P.cartYaw) - dz * Math.sin(P.cartYaw) < 0 ? 1 : -1, r = route(here(), onCart(side * 0.72, Math.min(slot[2], -0.8))), f0 = c.f;
+    let turn = wrap(P.cartYaw + side * Math.PI / 2 - f0); if (Math.abs(turn) > 2.4 && turn * side < 0) turn += side * 2 * Math.PI;   // round the side of the cart without the handle
+    const y0 = wrap(P.yaw - f0), dur = Math.max(kg ? 1.25 : 1.1, r.len / 1.35), spin = Math.min(1, 1.15 / dur);
+    seq([
+      () => [dur, k => { stride(r, ease(k)); c.f = f0 + turn * ease(Math.min(1, k / spin)); P.yaw = c.f + y0 * (1 - Math.min(1, k * 4)); const q = here(); c.p.set(q.x - Math.sin(c.f) * hold, y, q.z - Math.cos(c.f) * hold); }],
+      () => { c.stage = 'place'; const a = c.p.clone(), t = onCart(side * slot[0], slot[2]), ty = slot[1] + c.h / 2; return [0.95, k => { const e = span(k, 0, 0.5), low = span(k, 0.36, 1); c.p.set(lerp(a.x, t.x, e), lerp(a.y, ty, low), lerp(a.z, t.z, e)); c.g = 1 - span(k, 0.25, 0.55); }]; },
+    ], () => { loaded(b, c.f + c.turn); backToCart(side, slot[2]); });
   });
 }
+/* ---- two people: one at each end, out of the rack together, round the front of the cart, down together ---- */
+function liftTogether(b) {
+  const p = gate.pick, out = p.out, h = world.helper, hu = h.userData, f = { x: -Math.sin(P.cartYaw), z: -Math.cos(P.cartYaw) }, q = b.geometry.parameters, c = pickUp(b, out), home = c.p.clone(), slot = cart.userData.slots[boxesDone], R = q.depth / 2 + 0.41, far = 0.62;
+  Object.assign(c, { pair: true, L: q.depth, W: q.width, nx: out.x, nz: out.z, ax: f.x, az: f.z, hr: 0 });
+  const stand = s => ({ x: home.x + out.x * 0.6 + f.x * s * 0.5, z: home.z + out.z * 0.6 + f.z * s * 0.5 }), me0 = stand(1), he0 = stand(-1), from = { x: he0.x + out.x * 0.35 - f.x * 4.4, z: he0.z + out.z * 0.35 - f.z * 4.4 };
+  const his = route(from, he0), mine = route(here(), ...around(me0)), hy = face(he0, home), go = face(from, he0), toBox = face(me0, home), y0 = P.yaw, came = his.len / 2, wait = Math.max(came, mine.len / 1.6);
+  const ends = (C, a) => { c.ax = a.x; c.az = a.z; return [{ x: C.x + a.x * R, z: C.z + a.z * R }, { x: C.x - a.x * R, z: C.z - a.z * R }]; };
+  h.position.set(from.x, 0, from.z); h.visible = true; hu.rest(); h.rotation.y = go;
+  const meet = () => [wait, k => {   // you go and stand ready, your colleague comes to the other end
+    const t = k * wait, e = his.at(1 - (1 - Math.min(1, t / came)) ** 1.35); stride(mine, ease(Math.min(1, t * 1.6 / mine.len))); h.position.set(e.x, 0, e.z); h.rotation.y = go + wrap(hy - go) * span(t / came, 0.7, 1); hu.look(camera.position);
+    const yaw = toBox + clamp(wrap(face(here(), h.position) - toBox), -1.15, 1.15) * 0.75 * span(k, 0.35, 0.6) * (1 - span(k, 0.8, 1)); P.yaw = y0 + wrap(yaw - y0) * span(k, 0, 0.4); c.pitch = -0.3;
+  }], hold = () => { c.pitch = null; return [0.65, k => { c.reach = c.hr = ease(k); }]; };
+  const pull = () => {   // both slide it to the edge and step to the ends
+    taken(b); c.stage = 'pull'; const a = here(), z = { x: h.position.x, z: h.position.z }, y1 = P.yaw, h1 = h.rotation.y;
+    return [1.1, k => {
+      const e = ease(k), m = span(k, 0.2, 1); c.p.set(home.x + out.x * far * e, home.y + 0.012 * Math.min(1, k * 5), home.z + out.z * far * e); const [u, v] = ends(c.p, f); step2(lerp(a.x, u.x, m), lerp(a.z, u.z, m)); h.position.set(lerp(z.x, v.x, m), 0, lerp(z.z, v.z, m));
+      P.yaw = y1 + wrap(face(u, v) - y1) * m; h.rotation.y = h1 + wrap(face(v, u) - h1) * m; c.g = span(k, 0.45, 1);
+    }];
+  }, up = () => { c.stage = 'lift'; const y = c.p.y; return [0.6, k => { c.p.y = lerp(y, 1.1, ease(k)); }]; };
+  const across = () => {   // turn together: you round the front of the cart, your colleague stays on the rack side
+    c.stage = 'carry'; const a = c.p.clone(), t = onCart(0, slot[2]);
+    return [2.6, k => {
+      const e = span(k, 0, 0.74), th = (span(k, 0.05, 0.7) * 0.66 + span(k, 0.6, 1) * 0.34) * Math.PI / 2, bulge = Math.sin(Math.PI * k) * 0.15, co = Math.cos(th), si = Math.sin(th);
+      c.p.set(lerp(a.x, t.x, e) + f.x * bulge, 1.1, lerp(a.z, t.z, e) + f.z * bulge); const [u, v] = ends(c.p, { x: f.x * co + out.x * si, z: f.z * co + out.z * si }); c.nx = out.x * co - f.x * si; c.nz = out.z * co - f.z * si; c.f = yawTo(-c.nx, -c.nz);
+      step2(u.x, u.z, 0.5); h.position.set(v.x, 0, v.z); P.yaw = face(u, v); h.rotation.y = face(v, u);
+    }];
+  }, down = () => { c.stage = 'place'; const y = c.p.y, ty = slot[1] + c.h / 2; return [1.0, k => { c.p.y = lerp(y, ty, ease(k)); }]; };
+  seq([meet, hold, pull, up, across, down], () => {
+    loaded(b, c.f + c.turn); const side = out.x * Math.cos(P.cartYaw) - out.z * Math.sin(P.cartYaw) > 0 ? 1 : -1; backToCart(side, slot[2]);
+    const v = { x: h.position.x, z: h.position.z }, r = route(v, { x: (v.x + he0.x) / 2, z: v.z - f.z }, { x: (v.x + he0.x) / 2, z: v.z - f.z * 8 }); let was = v;
+    seq([
+      () => [0.35, k => { c.hr = 1 - ease(k); hu.grab(hl, hr, c.hr); }, () => hu.rest()],
+      () => { const s0 = h.rotation.y; return [1.1, k => { hu.wave(playT); h.rotation.y = s0 + wrap(face(v, here()) - s0) * ease(k); hu.look(camera.position); }, () => { hu.rest(); hu.look(null); }]; },
+      () => [r.len / 1.5, k => { const n = r.at(k); if (Math.hypot(n.x - was.x, n.z - was.z) > 0.002) h.rotation.y += wrap(face(was, n) - h.rotation.y) * 0.16; h.position.set(n.x, 0, n.z); was = n; }, () => { h.visible = false; }],
+    ]);
+  });
+}
+/* ---- the body: called every frame before the camera is placed ---- */
+function body(dt) {
+  const c = carry; if (!c) return; let dip, lean;
+  if (!c.held) { c.b.position.copy(c.p); c.b.rotation.set(0, c.f + c.turn, 0); }
+  if (c.pair) {
+    endGrips(c, { x: c.ax, z: c.az }, gl, gr); if (!c.held) { endGrips(c, { x: -c.ax, z: -c.az }, hl, hr); const u = world.helper.userData; if (c.hr > 0) { u.grab(hl, hr, c.hr); u.look(c.stage === 'carry' ? camera.position : c.p); } }
+  } else if (!c.loose) grips(c, gl, gr);
+  const q = here(), hd = Math.hypot((gl.x + gr.x) / 2 - q.x, (gl.z + gr.z) / 2 - q.z), y = (gl.y + gr.y) / 2;
+  if (c.back) { c.bend = 1.22 * clamp((1.1 - c.p.y) / 0.7, 0.2, 1) * c.reach; lean = 0.7 * Math.sin(c.bend); dip = 0.7 * (1 - Math.cos(c.bend)) + 0.1 * c.reach; }   // straight legs, round back: the wrong way
+  else { const v0 = EYE - SHOULDER - y, d = clamp(v0 - 0.42, 0, 0.72), far = Math.sqrt(Math.max(0.02, 0.33 - (v0 - d) ** 2)); dip = d * c.reach; lean = clamp(Math.max(hd + 0.05 - far, d * 0.22), 0, 0.45) * c.reach; }
+  const e = 1 - Math.exp(-dt * 22); P.dip += (dip - P.dip) * e; P.lean += (lean - P.lean) * e; if (c.still) return;
+  const ex = q.x - Math.sin(P.yaw) * P.lean, ez = q.z - Math.cos(P.yaw) * P.lean, up = c.stage === 'carry' ? (c.pair ? 0.2 : 0.1) : 0.02, aim = c.pitch ?? Math.atan2(c.p.y + up - (EYE - P.dip), Math.max(0.18, Math.hypot(c.p.x - ex, c.p.z - ez))) * 0.82;
+  P.pitch += (clamp(aim, -1.25, 0.2) - P.pitch) * (1 - Math.exp(-dt * 7));
+}
+function moveHands(dt) {   // after the camera is in place
+  const grip = carry && carry.reach > 0.001, free = P.frozen && (P.off || carry), push = !grip && !free && Math.abs(P.back?.x || 0) < 0.12 && (P.stepBack || 0) < 0.12 && Math.abs(wrap(P.yaw - P.cartYaw)) < 0.75 ? 1 : 0; handOn += clamp(push - handOn, -dt * 5, dt * 5); let k = 0, l = gl, r = gr;
+  if (grip) { k = carry.reach; handOn = 0; } else if (handOn > 0) { const a = onCart(-0.2, -0.352), b = onCart(0.2, -0.352); l = wp.set(a.x, 1.012, a.z); r = wr.set(b.x, 1.012, b.z); k = ease(handOn); }   // looking aside: you let go of the handle
+  hands.visible = k > 0.02; hands.userData.on = grip ? 'box' : 'cart'; if (hands.visible) hands.userData.pose(camera.position, P.yaw, l, r, k, carry?.bend || 0);
+}
+const wr = new V3();
 /* ---- how do you lift this one? ---- */
 const heavy = kg => kg > site.lift.alone, fill = s => s.replace('{kg}', gate.pick.kg).replace('{max}', site.lift.alone);
 function openLift(b, wrong) {
@@ -218,33 +318,19 @@ function lift(b, how) {
   const { id, kg } = gate.pick, good = heavy(kg) ? how === 'two' : how !== 'back', first = !(id in lifts); if (first) lifts[id] = good;
   if (first && results.lift !== 'no') { marks.lift = rec.length; liftAt = b.userData.home.p; if (!good) { results.lift = 'no'; liftBad = heavy(kg) ? 'Heavy' : 'Back'; } else if (site.picks.filter(p => p.kg).every(p => lifts[p.id])) results.lift = 'ok'; }
   if (!good) { strain(b, how); return; }
-  audio.good(); if (!heavy(kg)) { gate.how = 'knees'; toast(how === 'two' ? t.liftToo : t.liftGood, fill(how === 'two' ? t.liftTooText : t.liftKnees)); takeBox(b); return; }
-  gate.how = 'two'; toast(t.liftGood, fill(t.liftTwo)); P.frozen = true; P.v = P.vo = 0; const h = world.helper, u = b.userData.home.p, c = cart.position, cz = -Math.cos(P.cartYaw), out = Math.sign(c.x - u.x), o0 = P.o; h.position.set(u.x + out * 1.0, 0, u.z - cz * 5.6); h.visible = true; h.userData.arms(0);
-  tween(0.5, k => { P.o = o0 * (1 - ease(k)); });   // a little room for your colleague
-  const y0 = P.yaw; helpGo(u.x + out * 0.74, u.z + cz * 0.7, yawTo(-out, -cz * 0.6), 2.4, () => takeBox(b), k => { const q = here(), to = wrap(yawTo(h.position.x - q.x, h.position.z - q.z) - y0); P.yaw = y0 + clamp(to, -1.1, 1.1) * ease(clamp(k * 5, 0, 1)); });
-}
-function helpGo(x, z, yaw, speed, end, each) {   // your colleague walks in a straight line and then turns to `yaw`
-  const h = world.helper, x0 = h.position.x, z0 = h.position.z, d = Math.hypot(x - x0, z - z0), go = yawTo(x - x0, z - z0), r0 = h.rotation.y, dur = Math.max(0.2, d / speed), side = speed < 1.5; let last = 0;
-  tween(dur, k => { h.position.set(lerp(x0, x, k), 0, lerp(z0, z, k)); h.rotation.y = side ? r0 + wrap(yaw - r0) * ease(k) : k > 0.85 ? go + wrap(yaw - go) * (k - 0.85) / 0.15 : r0 + wrap(go - r0) * Math.min(1, k * 8); h.userData.walk((k - last) * dur, speed * 0.55); if (side) h.userData.arms(1.3); last = k; each?.(k); }, () => { h.userData.walk(0, 0); if (side) h.userData.arms(1.3); end?.(); });
-}
-function helpLeave() {
-  const h = world.helper, c = cart.position, cz = -Math.cos(P.cartYaw), side = Math.sign(h.position.x - c.x);
-  tween(0.35, k => h.userData.arms(1.3 * (1 - k)), () => tween(0.9, () => h.userData.wave(playT), () => { h.userData.rest(); helpGo(c.x + side * 1.2, c.z - cz * 7, cz > 0 ? 0 : Math.PI, 1.9, () => { h.visible = false; }); }));
+  audio.good(); if (!heavy(kg)) { gate.how = 'knees'; toast(how === 'two' ? t.liftToo : t.liftGood, fill(how === 'two' ? t.liftTooText : t.liftKnees)); } else { gate.how = 'two'; toast(t.liftGood, fill(t.liftTwo)); } takeBox(b);
 }
 function strain(b, how) {   // the wrong way: it hurts, or the box does not move
-  const tooHeavy = heavy(gate.pick.kg), q = here(), c = b.position, dx = c.x - q.x, dz = c.z - q.z, dist = Math.hypot(dx, dz), go = Math.max(0, dist - (how === 'back' ? 0.5 : 0.66)), off = P.off = { x: 0, z: 0 }, sx = dx / dist * go, sz = dz / dist * go;
-  const y0 = P.yaw, turn = wrap(yawTo(dx, dz) - y0), p0 = P.pitch, dip = clamp((1.12 - c.y) * (how === 'back' ? 0.45 : 0.72), 0, 0.66), down = how === 'back' ? Math.min(-0.95, Math.atan2(c.y - (EYE - dip), 0.5) * 0.95) : Math.atan2(c.y - (EYE - dip), 0.66) * 0.82, home = b.userData.home.p;
-  P.frozen = true; P.v = P.vo = 0; b.userData.edge.visible = false; b.material.emissiveIntensity = 0; hands.userData.grip(width(b, nearest(b.rotation.y, yawTo(dx, dz)) - yawTo(dx, dz))); const hold = () => { hands.userData.at = b.position.clone(); }; hold(); hands.visible = true; cart.userData.hands.visible = false;
-  tween(1.0, k => { const e = ease(k); off.x = sx * e; off.z = sz * e; P.yaw = y0 + turn * ease(Math.min(1, k * 1.5)); P.pitch = lerp(p0, down, e); P.dip = dip * ease(clamp(k * 1.8 - 0.8, 0, 1)); hands.userData.reach = clamp(k * 2 - 1, 0, 1); }, () => {
-    audio.grab(); const up = tooHeavy ? 0.035 : 0.17;
-    tween(0.75, k => { b.position.y = home.y + up * Math.sin(Math.min(1, k * 1.25) * Math.PI / 2) + Math.sin(k * 60) * 0.003; P.pitch = down + 0.1 * k; P.shake = 0.004 + k * 0.01; hold(); }, () => {
-      audio.strain(); flash(); navigator.vibrate?.(140); const y1 = b.position.y; P.shake = 0.03;
-      tween(0.16, k => { b.position.y = lerp(y1, home.y, k * k); hold(); }, () => { audio.thud(); P.shake = 0; hands.userData.reach = 0.55; });
-      later(0.9, () => modal('lift', tooHeavy ? t.liftHeavyT : t.liftBackT, fill(tooHeavy ? t.liftHeavyX : t.liftBackX), () => {
-        const p1 = P.pitch, d1 = P.dip; tween(0.55, k => { const e = ease(k); off.x = sx * (1 - e); off.z = sz * (1 - e); P.dip = d1 * (1 - e); P.pitch = lerp(p1, pitchTo(gate.pick.look), e); hands.userData.reach = 0.55 * (1 - e); }, () => { hands.visible = false; cart.userData.hands.visible = true; P.yaw = wrap(P.yaw); P.off = null; P.frozen = false; P.look = playT; b.userData.edge.visible = true; openLift(b, how); });
-      }));
-    });
-  });
+  const tooHeavy = heavy(gate.pick.kg), out = gate.pick.out, c = pickUp(b, out), home = c.p.clone(), up = tooHeavy ? 0.03 : 0.16, from = here(); c.g = 1; c.back = how === 'back';
+  seq([
+    () => walkUp(c, out, c.back ? 0.52 : 0.4),
+    () => { audio.grab(); const p0 = P.pitch; c.still = true; return [0.75, k => { c.p.y = home.y + up * Math.sin(Math.min(1, k * 1.25) * Math.PI / 2) + Math.sin(k * 60) * 0.002; P.pitch = p0 + 0.08 * k; P.shake = 0.004 + k * 0.01; }]; },
+    () => { audio.strain(); flash(); navigator.vibrate?.(140); const y1 = c.p.y; P.shake = 0.03; return [0.16, k => { c.p.y = lerp(y1, home.y, k * k); }, () => { audio.thud(); P.shake = 0; }]; },
+    () => [0.45, k => { c.reach = 1 - 0.45 * ease(k); }], () => [0.45, () => {}],
+  ], () => modal('lift', tooHeavy ? t.liftHeavyT : t.liftBackT, fill(tooHeavy ? t.liftHeavyX : t.liftBackX), () => {
+    const r0 = c.reach, r = route(here(), ...around(here()).slice(0, -1), from), y0 = P.yaw, l = gate.pick.look, w = base(), turn = wrap(yawTo(l.x - w.x, l.z - w.z) - y0); c.still = false; c.pitch = pitchTo(l);
+    tween(Math.max(0.6, r.len / 1.8), k => { stride(r, ease(k)); P.yaw = y0 + turn * ease(k); c.reach = r0 * (1 - span(k, 0, 0.5)); }, () => { b.position.copy(home); b.rotation.y = b.userData.home.y; letGo(); b.userData.edge.visible = true; openLift(b, how); });
+  }));
 }
 
 /* ---- at the entrance: put on what is needed here ---- */
@@ -252,22 +338,26 @@ const gearName = id => id[0].toUpperCase() + id.slice(1);
 function wear(m) {
   const u = m.userData, o = u.obj, n = gearName(u.item); if (u.worn) return;
   if (!u.ok) { audio.wrong(); toast(t['g' + n], t['x' + n], 'bad'); tween(0.4, k => { o.position.z = u.home.z + Math.sin(k * 22) * 0.025 * (1 - k); }); return; }
-  u.worn = true; P.frozen = true; hint(''); audio.cloth(); const boots = u.item === 'boots', p0 = P.pitch, a = o.position.clone(), r0 = o.rotation.y, q = here(), low = boots ? 0.02 : 0.95, reach = boots ? 0.35 : 0.3;
-  tween(0.8, k => { const e = ease(k); camera.updateMatrixWorld(); wp.set(q.x - Math.sin(P.yaw) * reach + (P.back?.x || 0), low, q.z - Math.cos(P.yaw) * reach); o.position.lerpVectors(a, wp, e); o.position.y += Math.sin(k * Math.PI) * 0.12; if (boots) { o.rotation.y = r0 + wrap(P.yaw + Math.PI / 2 - r0) * e; P.pitch = lerp(p0, -1.05, e); } else o.scale.setScalar(1 + 0.5 * e); }, () => {
-    o.visible = false; world.gear.ticks[u.item].visible = true; if (boots) { audio.step(); later(0.22, () => audio.step()); } else audio.cloth(); const all = world.gear.items.every(i => !i.userData.ok || i.userData.worn), y1 = P.yaw, p1 = P.pitch, back = all ? wrap(heading(P.s) - y1) : 0;
-    later(0.3, () => { if (all) { audio.good(); toast(t.gearDone, t.gearDoneText); finishGate(); } tween(all ? 0.7 : 0.35, k => { const e = ease(k); P.yaw = y1 + back * e; P.pitch = lerp(p1, all ? -0.06 : p0, e); }, () => { P.yaw = wrap(P.yaw); P.frozen = false; P.look = playT; }); });
+  u.worn = true; P.frozen = true; hint(''); const boots = u.item === 'boots', away = P.back.x, from = { x: here().x + away, z: here().z }, near = { x: site.gear.x + (boots ? 0.92 : 0.69), z: u.home.z }, y0 = P.yaw, p0 = P.pitch, hold = new V3();
+  feet(from.x, from.z); P.back.x = 0; const c = carry = { loose: true, held: true, p: new V3(), reach: 0, stage: 'wear' }, past = { x: 1.0, z: from.z }, r = route(here(), past, near), side = boots ? 0.155 : 0.15;
+  const hands2 = () => { hold.copy(o.position); hold.y += boots ? 0.16 : -0.13; c.p.copy(hold); gl.set(hold.x + (boots ? 0.02 : 0.03), hold.y, hold.z + side); gr.set(gl.x, hold.y, hold.z - side); };   // you face the wall: left is towards + z
+  hands2(); const walk = Math.max(0.5, r.len / 1.5), go = wrap(Math.PI / 2 - y0), steps = [
+    () => [walk + 0.2, k => { const t = k * (walk + 0.2); stride(r, ease(Math.min(1, t / walk))); P.yaw = y0 + go * ease(Math.min(1, t / walk)); c.reach = ease(clamp((t - walk + 0.35) / 0.55, 0, 1)); }, () => audio.cloth()],
+    ...boots ? [
+      () => { const a = o.position.clone(), turn = wrap(P.yaw + Math.PI / 2 - o.rotation.y), r0 = o.rotation.y; return [1.15, k => { const e = span(k, 0.1, 0.6), low = span(k, 0.4, 1); o.position.set(lerp(a.x, near.x - 0.2, e), lerp(a.y, 0, low) + Math.sin(Math.PI * clamp(k / 0.55, 0, 1)) * 0.1, a.z); o.rotation.y = r0 + turn * e; step2(near.x + 0.16 * span(k, 0.1, 0.5), near.z); hands2(); }, () => audio.thud()]; },
+      () => [0.3, k => { c.reach = 1 - ease(k); c.p.y = lerp(0.1, 0.7, k); }],
+      () => { audio.step(); later(0.3, () => audio.step()); const a = here(); return [0.6, k => { step2(lerp(a.x, near.x - 0.02, ease(k)), near.z, 9); c.pitch = lerp(-0.9, p0, ease(k)); if (k > 0.55) o.visible = false; }]; },
+    ] : [
+      () => { const a = o.position.clone(), b = { x: near.x - 0.36, y: 1.6 }; return [0.6, k => { const e = span(k, 0.2, 1); o.position.set(lerp(a.x, b.x, e), a.y + 0.05 * span(k, 0, 0.25) + (b.y - a.y - 0.05) * e, a.z); step2(near.x + 0.12 * e, near.z); hands2(); }]; },   // off its hanger, in front of you
+      () => { const a = o.position.clone(); audio.cloth(); c.pitch = -0.12; return [0.55, k => { const e = ease(k); o.position.set(lerp(a.x, here().x + 0.05, e * e), a.y + 0.42 * Math.sin(Math.min(1, k * 1.25) * Math.PI / 2), a.z); hands2(); }, () => { o.visible = false; }]; },   // over your head
+      () => [0.35, k => { c.reach = 1 - ease(k); }],
+    ],
+  ];
+  seq(steps, () => {
+    world.gear.ticks[u.item].visible = true; const all = world.gear.items.every(i => !i.userData.ok || i.userData.worn), y1 = P.yaw, a = here(), h = base(), back = route(a, past, { x: all ? h.x : h.x + away, z: h.z }), turn = all ? wrap(heading(P.s) - y1) : wrap(yawTo(world.gear.look.x - h.x - away, world.gear.look.z - h.z) - y1); c.pitch = all ? -0.06 : p0;
+    if (all) { audio.good(); toast(t.gearDone, t.gearDoneText); finishGate(); }
+    tween(Math.max(0.7, back.len / 1.5), k => { stride(back, ease(k)); P.yaw = y1 + turn * span(k, 0.1, 1); P.back.x = 0; }, () => { if (!all) P.back.x = away; letGo(); });
   });
-}
-function grip(b) { carry = { b, k: 0, yaw: nearest(b.rotation.y, P.yaw) - P.yaw }; hands.userData.grip(width(b, carry.yaw)); hands.visible = true; cart.userData.hands.visible = false; }
-function moveHands() {   // after the camera is in place
-  if (!hands.visible) return; const r = hands.userData.reach ?? 1;
-  if (carry) {
-    const { b } = carry; if (carry.k > 0 && carry.k <= 1) { camera.updateMatrixWorld(); wp.copy(HOLD); if (camera.aspect < 1) wp.set(0, -0.5, -0.8); wp.y += (b.geometry.parameters.height - 0.3) / 2 + 0.02; wp.applyAxisAngle(UP, camera.rotation.y).add(camera.position); b.position.lerpVectors(carry.from, wp, carry.k); b.rotation.set(0, P.yaw + carry.yaw, 0); }
-    else if (carry.k > 1) { const e = carry.k - 1; wp.copy(carry.end).applyMatrix4(cart.matrixWorld); const a = ease(clamp(e / 0.45, 0, 1)), low = ease(clamp((e - 0.4) / 0.6, 0, 1)); b.position.lerpVectors(carry.start, wp, a); b.position.y = lerp(carry.start.y + a * 0.05, wp.y, low); b.quaternion.slerpQuaternions(carry.qs, qb.setFromAxisAngle(UP, carry.ey), a); }   // first straight above its place, over the handle, then down
-    else if (carry.drop) return;
-    hands.userData.at = b.position.clone();
-  }
-  if (hands.userData.at) hands.position.copy(hands.userData.at); hands.rotation.y = P.yaw; const down = 1 - r; wp.set(0, -0.5 * down, 0.45 * down).applyAxisAngle(UP, P.yaw); hands.position.add(wp); hands.userData.reachFrom(camera.position, P.yaw);
 }
 
 /* ---- the two kinds of accident that almost happen ---- */
@@ -279,23 +369,26 @@ function nearMiss(c) {
     const s0 = P.s, back = Math.min(s0, c.lineS - 0.35), y1 = P.yaw, home = wrap(heading(back) - y1); tween(0.8, k => { P.s = lerp(s0, back, ease(k)); P.yaw = y1 + home * ease(k); }, () => { P.yaw = wrap(P.yaw); P.frozen = false; c.truck.hold = false; });
   })));
 }
-function stumble(b) {   // you lift the box with your back to a 1.25 m drop: one step too far
-  results.dock = 'no'; reported.add('dock'); dots.find(d => d.id === 'dock').state = 'sent'; const d = site.hazards.dock, q = at(P.s), off = P.off, a = { ...off }, p0 = P.pitch, y0 = P.yaw, turn = wrap(-Math.PI - y0), gx = d.x - 0.1 - q.x, gz = site.size.z - 0.7 - q.z; let gone = false;
-  tween(0.75, k => {
-    const e = ease(k); off.x = lerp(a.x, gx, e); off.z = lerp(a.z, gz, e); P.yaw = y0 + turn * e; P.pitch = lerp(p0, -1.02, ease(clamp(k * 1.7 - 0.7, 0, 1)));
-    if (k > 0.45 && !gone) {   // the box slips out of your hands and shows how deep it is
-      gone = true; marks.dock = rec.length; audio.shock(); navigator.vibrate?.(150); flash(); const from = b.position.clone(), end = new THREE.Vector3(d.x + 0.25, -1.03, site.size.z + 1.05), q0 = b.quaternion.clone(); carry = null; hands.userData.reach = 0.4;
-      tween(0.62, j => { b.position.lerpVectors(from, end, j); b.position.y = lerp(from.y, end.y, j * j); b.quaternion.copy(q0).multiply(qa.setFromEuler(new THREE.Euler(-j * 1.57, j * 0.5, 0))); }, () => audio.thud());
+function stumble(b, hold) {   // the open dock was not reported: the box hides your feet and you take one step too far
+  results.dock = 'no'; reported.add('dock'); dots.find(d => d.id === 'dock').state = 'sent'; const d = site.hazards.dock, c = carry, f0 = c.f, turn = wrap(-Math.PI - f0), y = c.p.y, r = route(here(), { x: d.x - 0.1, z: site.size.z - 0.62 }); c.stage = 'carry'; c.pitch = -0.35;
+  tween(Math.max(1, r.len / 1.5), k => {
+    stride(r, ease(k)); P.yaw = c.f = f0 + turn * ease(k); const q = here(); if (k > 0.5) c.pitch = -1.0; if (!falling) c.p.set(q.x - Math.sin(c.f) * hold, y, q.z - Math.cos(c.f) * hold);
+    if (k > 0.62 && !falling) {   // the box slips out of your hands and shows how deep it is
+      marks.dock = rec.length; audio.shock(); navigator.vibrate?.(150); flash(); const from = c.p.clone(), end = new V3(d.x + 0.2, -1.03, site.size.z + 1.15), q0 = b.quaternion.clone(); c.held = c.loose = true; falling = b;
+      tween(0.62, j => { b.position.lerpVectors(from, end, j); b.position.y = lerp(from.y, end.y, j * j); b.quaternion.copy(q0).multiply(qa.setFromEuler(new THREE.Euler(-j * 1.57, j * 0.5, 0))); c.reach = 1 - 0.75 * ease(Math.min(1, j * 2)); }, () => audio.thud());
     }
   }, () => later(1.0, () => modal('dock', t.dockT, t.dockFall, () => {
-    hands.visible = false; cart.userData.hands.visible = true; const c = { ...off }, p1 = P.pitch, y1 = P.yaw, look = gate.pick.look, w = at(P.s), home = wrap(yawTo(look.x - w.x, look.z - w.z) - y1);
-    tween(1.0, k => { const e = ease(k); off.x = c.x * (1 - e); off.z = c.z * (1 - e); P.pitch = lerp(p1, -0.1, e); P.yaw = y1 + home * e; }, () => { P.yaw = wrap(P.yaw); P.off = null; P.frozen = false; P.look = playT; homeBox(b); b.userData.edge.visible = true; b.userData.takenAt = 1e9; renderer.shadowMap.needsUpdate = true; }); closeDock(); toast(t.rDock);
+    const a = route(here(), ...around(here()).slice(0, -1), base()), y1 = P.yaw, look = gate.pick.look, w = base(), home = wrap(yawTo(look.x - w.x, look.z - w.z) - y1), r0 = c.reach; c.pitch = -0.1; c.stage = 'back';
+    tween(Math.max(1, a.len / 1.9), k => { stride(a, ease(k)); P.yaw = y1 + home * span(k, 0, 0.8); c.reach = r0 * (1 - span(k, 0, 0.3)); }, () => { falling = null; letGo(); homeBox(b); b.userData.edge.visible = true; b.userData.takenAt = 1e9; renderer.shadowMap.needsUpdate = true; }); closeDock(); toast(t.rDock);
   })));
 }
 
 /* ---- one step of the walk ---- */
 const here = () => { const p = beside(at(P.s), heading(P.s), P.o); return { x: p.x + (P.off?.x || 0), z: p.z + (P.off?.z || 0) }; };
 const pitchTo = l => { const q = beside(at(P.s), heading(P.s), P.o); return Math.atan2(l.y - EYE, Math.hypot(l.x - q.x, l.z - q.z)) * 0.85; };
+// for the replay: which box moves and where your hands are
+const held = () => { const b = falling || (carry && !carry.held && carry.b); return b ? [boxes.indexOf(b), ...b.position.toArray(), b.rotation.y] : null; };
+const holds = () => { if (carry && carry.reach > 0.02) return [...gl.toArray(), ...gr.toArray(), carry.reach]; if (P.off) return null; const l = onCart(-0.2, -0.352), r = onCart(0.2, -0.352); return [l.x, 1.0, l.z, r.x, 1.0, r.z, 1]; };
 function play(dt) {
   playT += dt; const h = heading(P.s), rel = wrap(P.yaw - h);
   // W always follows the path in the direction you look; A and D step aside
@@ -326,7 +419,7 @@ function play(dt) {
   hints();
   for (const [id, m] of [['rack', 9], ['exit', 8], ['load', 7]]) if (results[id] === undefined && P.s > sAt(id) + m) results[id] = 'no';
 
-  recT -= dt; if (recT <= 0) { recT += 0.1; rec.push({ x: me.x, z: me.z, yaw: P.yaw, v: Math.hypot(P.v, P.vo), cart: [q.x, q.z, P.cartYaw], dock: world.openDoor.position.y, help: world.helper.visible ? [world.helper.position.x, world.helper.position.z, world.helper.rotation.y] : null, trucks: trucks.map(t => t.obj.visible ? [t.x, t.z, t.speed] : null) }); }
+  recT -= dt; if (recT <= 0) { recT += 0.1; rec.push({ x: me.x, z: me.z, yaw: P.yaw, v: Math.hypot(P.v, P.vo), cart: [q.x, q.z, P.cartYaw], dock: world.openDoor.position.y, box: held(), me: holds(), him: carry?.pair && !carry.held && carry.hr > 0.02 ? [...hl.toArray(), ...hr.toArray(), carry.hr] : null, help: world.helper.visible ? [world.helper.position.x, world.helper.position.z, world.helper.rotation.y] : null, trucks: trucks.map(t => t.obj.visible ? [t.x, t.z, t.speed] : null) }); }
   for (const c of trucks) { const dx = c.x - me.x, dz = c.z - me.z, d = Math.hypot(dx, dz), a = wrap(yawTo(dx, dz) - P.yaw); if (c.obj.visible) audio.truck(c.id, d, -Math.sin(a), c.speed, c.cfg.reversing && c.state === 'run' && !c.hold, dt); }
 }
 // The forklift behind the shelf is not a scored situation: its driver sees you and gives way, and you cannot walk into its side.
@@ -348,12 +441,14 @@ function stepCrossing(c, q, nose, dt) {
   const d = Math.hypot(q.x - b.x, q.z - b.z); if (!c.near && d < c.min) { c.min = d; marks[c.id] = rec.length; }
   if (P.s > c.atS + 1.6) { c.done = true; P.min = c.atS + 1.6; results[c.id] = c.near ? 'no' : c.stop > 0.35 ? 'ok' : 'luck'; }
 }
+const eye = new V3();
 function stepTruck(c, dt) {
   const b = c.truck; if (b.state === 'wait') return;
   const left = b.len - b.d, want = b.hold || b.state === 'end' ? 0 : b.cfg.reversing ? Math.min(b.cfg.speed, Math.max(0.25, left * 1.4)) : b.cfg.speed;
   b.speed = b.hold ? 0 : b.speed + clamp(want - b.speed, -6 * dt, (b.cfg.parked ? 6 : 99) * dt); b.d += b.speed * dt; b.obj.userData.roll(b.speed * dt * (b.cfg.reversing ? -1 : 1));
   if (b.d >= b.len) { b.d = b.len; b.state = 'end'; b.speed = 0; if (!b.cfg.reversing) b.obj.visible = false; }
-  if (b.cfg.reversing && b.state === 'end' && !c.done) b.obj.userData.driver.wave(playT); else if (c.done) b.obj.userData.driver.rest();
+  const dr = b.obj.userData.driver; if (b.cfg.reversing && b.state === 'end' && !c.done) dr.wave(playT); else if (c.done) dr.rest();
+  dr.look(b.cfg.reversing && b.speed > 0.05 ? eye.set(b.x + b.dir.x * 5 - b.dir.z, 1.2, b.z + b.dir.z * 5 + b.dir.x) : Math.hypot(b.x - camera.position.x, b.z - camera.position.z) < 7 ? camera.position : null); dr.tick(dt);   // looks where the truck goes, and at you when you are near
   placeTruck(b);
 }
 function hints() {
@@ -387,16 +482,14 @@ let menuT = 0, slow = 0, lastMode;
 function step(dt) {
   if (mode !== lastMode) { lastMode = mode; applyFov(); document.body.dataset.mode = mode; }
   for (const w of [...tweens]) { if (mode === 'pause') break; w.t += dt; const k = Math.min(1, w.t / w.dur); if (k >= 1) tweens.splice(tweens.indexOf(w), 1); w.fn(k); if (k >= 1) w.end?.(); }
-  for (const p of world.colleagues) p.rotation.z = Math.sin(performance.now() / 900 + p.position.x) * 0.012;
-  if (mode === 'play') play(dt);
+  world.live(dt, mode === 'play' ? camera.position : null); if (world.helper.visible && mode !== 'pause') world.helper.userData.tick(dt); if (mode === 'play') play(dt);
   if (mode === 'replay' || mode === 'end') { replay.step(dt, mode === 'end'); return; }
   if (mode === 'menu') { menuT += dt; camera.position.set(19.6 + Math.sin(menuT * 0.12) * 0.5, 1.9, 24.9); camera.rotation.set(-0.02, 0.62 + Math.sin(menuT * 0.1) * 0.12, 0); return; }
-  const q = here(), sh = P.shake || 0, b = P.bob / 0.72 * Math.PI; if (gate?.type === 'pick' && mode === 'play') for (const o of gate.pick.boxes) if (!o.userData.taken) o.material.emissiveIntensity = o.userData.edge.visible && !P.frozen ? 0.1 + Math.sin(playT * 5) * 0.1 : 0;
+  if (mode !== 'pause') body(dt); const q = here(), ln = P.lean || 0; q.x -= Math.sin(P.yaw) * ln; q.z -= Math.cos(P.yaw) * ln; const sh = P.shake || 0, b = P.bob / 0.72 * Math.PI; if (gate?.type === 'pick' && mode === 'play') for (const o of gate.pick.boxes) if (!o.userData.taken) o.material.emissiveIntensity = o.userData.edge.visible && !P.frozen ? 0.1 + Math.sin(playT * 5) * 0.1 : 0;
   P.stepBack = lerp(P.stepBack || 0, gate?.pick?.want && !P.frozen ? 0.45 : 0, 1 - Math.exp(-dt * 5));
-  P.back = { x: (P.back?.x || 0) + ((gate?.type === 'gear' ? (camera.aspect < 1 ? 1.0 : 0.95) : 0) - (P.back?.x || 0)) * (1 - Math.exp(-dt * 5)) };
+  P.back = { x: (P.back?.x || 0) + ((gate?.type === 'gear' && !carry ? (camera.aspect < 1 ? 1.0 : 0.95) : 0) - (P.back?.x || 0)) * (1 - Math.exp(-dt * 5)) };
   camera.position.set(q.x + P.back.x + (Math.random() - 0.5) * sh, EYE - P.dip + Math.abs(Math.sin(b)) * 0.028 + (Math.random() - 0.5) * sh, q.z + P.stepBack); camera.rotation.set(P.pitch, P.yaw, Math.sin(b) * 0.0035); camera.updateMatrixWorld();
-  if (!hands.visible) cart.userData.hands.visible = Math.abs(wrap(P.yaw - P.cartYaw)) < 0.75 && !P.off;   // looking aside: you let go of the handle
-  moveHands(); placeDots(); showAim();
+  moveHands(dt); placeDots(); showAim();
 }
 let last = performance.now();
 function frame(now) {
@@ -405,7 +498,7 @@ function frame(now) {
   if (mode === 'play' && !document.hidden) { slow = rawDt > 0.036 ? slow + rawDt : Math.max(0, slow - rawDt * 2); if (slow > 2.5 && ratio > 0.85) { slow = 0; ratio = Math.max(0.8, ratio * 0.78); renderer.setPixelRatio(ratio); resize(); } }   // slower phones: a little less sharp, still smooth
 }
 // For tests: run the demo without waiting for real time (see tools/).
-window.demo = { manual: false, step(dt, n = 1) { for (let i = 0; i < n; i++) step(dt); renderer.render(scene, camera); }, get P() { return P; }, get mode() { return mode; }, get gate() { return gate; }, get gates() { return gates; }, get results() { return results; }, get rec() { return rec; }, get marks() { return marks; }, get pc() { return pc; }, get locked() { return locked; }, get reported() { return reported; }, get carry() { return carry; }, get lifts() { return lifts; },
+window.demo = { manual: false, step(dt, n = 1) { for (let i = 0; i < n; i++) step(dt); renderer.render(scene, camera); }, get P() { return P; }, get mode() { return mode; }, get gate() { return gate; }, get gates() { return gates; }, get results() { return results; }, get rec() { return rec; }, get marks() { return marks; }, get pc() { return pc; }, get locked() { return locked; }, get reported() { return reported; }, get carry() { return carry; }, me: here, rig: () => holds(), get lifts() { return lifts; },
   crossings, behind, world, camera, renderer, scene, replay, dots, hands, cart, boxes, heading, sAt, total, setHold, report, unreport(id) { reported.delete(id); delete results[id]; dots.find(d => d.id === id).state = ''; }, takeBox, tapAt: act, look, begin, reset, site, audio, keys };
 reset(); texts(); resize(); step(0); renderer.compile(scene, camera); document.body.classList.remove('loading');
 if (params.has('go')) { $('#menu').hidden = true; begin(); }   // skips the menu, for quick tests
