@@ -12,6 +12,9 @@ import { Replay } from './replay.js';
 const params = new URLSearchParams(location.search);
 const siteId = (params.get('site') || 'demo').replace(/[^a-z0-9-]/gi, '');
 const site = (await import(`../sites/${siteId}.js`)).default;
+// The loading bar: draw it first, then do the next heavy part (a hidden tab draws nothing, so do not wait for that).
+const loading = (part, sec) => { window.loadTo?.(part, sec); return new Promise(done => { const t = setTimeout(done, 120); requestAnimationFrame(() => setTimeout(() => { clearTimeout(t); done(); }, 0)); }); };
+await loading(0.7, 5);
 const $ = s => document.querySelector(s), icon = (el, id) => el.setAttribute('href', '#i-' + id);
 const WALK = 1.8, BACK = 1.2, SIDE = 1.35, EYE = 1.62, FREE = [0.45, 0.45];
 const MOUSE = 0.0021, SWIPE = 0.0058;
@@ -29,6 +32,7 @@ const sun = new THREE.DirectionalLight('#fff7ea', 1.9); sun.position.set(site.si
 Object.assign(sun.shadow.camera, { left: -27, right: 27, top: 23, bottom: -23, near: 4, far: 48 }); sun.shadow.mapSize.set(2048, 2048); sun.shadow.normalBias = 0.03; sun.shadow.bias = -0.0004; sun.castShadow = true; scene.add(sun, sun.target);
 const camera = new THREE.PerspectiveCamera(70, 1, 0.08, 120); camera.rotation.order = 'YXZ';
 
+await loading(0.85, 6);
 const world = buildWorld(scene, site), audio = new Audio(), hands = makeHands(), cart = world.cart; scene.add(hands);
 const boxes = Object.values(world.picks).flatMap(p => p.boxes); for (const b of boxes) b.userData.home = { p: b.position.clone(), y: b.rotation.y };
 
@@ -58,7 +62,8 @@ const crossings = site.crossings.map(cfg => ({ cfg, id: cfg.id, lineS: sAt(cfg.l
 const behind = { cfg: site.passBehind, atS: sAt(site.passBehind.at), truck: makeTruck({ ...site.passBehind, load: false }) };
 
 /* ---- state ---- */
-let lang = params.get('lang') || (navigator.languages || []).map(l => l.slice(0, 2)).find(l => site.languages.includes(l)) || 'nl', t = TEXT[lang];
+const known = l => { l = (l || '').slice(0, 2).toLowerCase(); if (l === 'ua') l = 'uk'; return site.languages.includes(l) ? l : ''; };
+let lang = known(params.get('lang')) || known(navigator.language) || known('nl') || site.languages[0], t = TEXT[lang];
 let mode = 'menu', P, gates, gate, results, marks, rec, recT, playT, reported, boxesDone, tweens = [], usedWalk = false;
 const boxesTotal = boxes.filter(b => !b.userData.shape).length + site.picks.reduce((n, p) => n + (p.count || 0), 0);
 
@@ -72,7 +77,7 @@ function reset() {
   Object.assign(behind, { state: 'wait', min: 99, seen: false, atShelf: false }); resetTruck(behind.truck);
   for (const p of Object.values(world.picks)) p.left = p.count || 1; for (const b of boxes) { homeBox(b); b.userData.takenAt = b.userData.placedAt = 1e9; }
   world.hazards.film.visible = true; world.openDoor.position.y = 3.05; world.dayLight.visible = true; world.top.visible = true; cart.visible = true;
-  for (const d of dots) d.state = ''; renderer.shadowMap.needsUpdate = true; scanner();
+  for (const d of dots) d.state = ''; renderer.shadowMap.needsUpdate = true; scanner(); warned = warnDir = ''; buzzed.clear(); $('#alert').className = $('#edge').className = ''; $('#alert').dataset.w = '';
 }
 const tween = (dur, fn, end) => { tweens.push({ t: 0, dur, fn, end }); }, later = (sec, fn) => tween(sec, () => {}, fn);   // game time, not clock time
 const ease = k => k * k * (3 - 2 * k);
@@ -88,14 +93,16 @@ function scanner() {
 }
 const TD = k => t[k + (pc ? 'D' : 'T')];
 function texts() {
-  t = TEXT[lang]; document.documentElement.lang = lang; document.title = t.title; document.body.classList.toggle('pc', pc); $('#siteName').textContent = site.name; $('#mTitle').textContent = t.title; $('#mIntro').textContent = t.intro; $('#mStart').textContent = t.start; $('#mMeta').textContent = `${t.minutes} · ${t.sound}`;
+  t = TEXT[lang]; document.documentElement.lang = lang; document.title = t.title; document.body.classList.toggle('pc', pc); $('#siteName').textContent = site.name; $('#mTitle').textContent = t.title; $('#mIntro').textContent = t.intro; $('#mStart').textContent = t.start; $('#mMeta').textContent = `${t.minutes} · ${t.sound}`; $('#mDemo').textContent = t.tailor; $('#mDemo').hidden = !site.demo;
+  $('#whoT').textContent = t.who; $('#whoIn').placeholder = t.optional; $('#whoStay').textContent = t.stays;
   for (const k of ['Walk', 'Look', 'Grab', 'Report']) { $(`#h${k} b`).textContent = t['how' + k]; $(`#h${k} small`).textContent = TD('how' + k); } $('#hReport2').textContent = t.howReport2;
   $('#hOk').textContent = t.ok; $('#chip span').textContent = t.unsafe; $('#walk span').textContent = t.hold; $('#pTitle').textContent = t.paused; $('#pOk').textContent = t.resume;
   for (const b of document.querySelectorAll('#langs button')) b.setAttribute('aria-pressed', b.dataset.l === lang); if (gates) scanner(); hintText = '?';
 }
-for (const l of site.languages) { const b = document.createElement('button'); b.textContent = LANGS[l]; b.dataset.l = l; b.lang = l; b.onclick = () => { lang = l; texts(); }; $('#langs').append(b); }
+for (const l of site.languages) { const b = document.createElement('button'); b.innerHTML = '<b></b><span></span>'; b.firstChild.textContent = LANGS[l][0]; b.lastChild.textContent = b.title = LANGS[l][1]; b.dataset.l = l; b.lang = l; b.onclick = () => { lang = l; texts(); }; $('#langs').append(b); }
 document.documentElement.style.setProperty('--accent', site.accent);
-$('#mStart').onclick = () => { audio.start(); audio.tick(); $('#menu').hidden = true; $('#how').hidden = false; };
+$('#whoIn').onkeydown = e => { if (e.key === 'Enter') e.target.blur(); };
+$('#mStart').onclick = () => { $('#whoIn').blur(); audio.start(); audio.tick(); $('#menu').hidden = true; $('#how').hidden = false; };
 $('#hOk').onclick = () => { audio.start(); audio.good(); $('#how').hidden = true; lock(); begin(); };
 $('#mute').onclick = () => { audio.setMuted(!audio.muted); $('#mute').classList.toggle('off', audio.muted); };
 function begin() { reset(); mode = 'play'; $('#hud').hidden = false; $('#mute').hidden = false; $('#walk').classList.toggle('used', usedWalk); }
@@ -133,7 +140,7 @@ canvas.addEventListener('pointermove', e => { if (e.pointerId !== dragPtr) retur
 for (const n of ['pointerup', 'pointercancel', 'lostpointercapture']) canvas.addEventListener(n, e => { if (e.pointerId !== dragPtr) return; dragPtr = null; if (n === 'pointerup' && drag.moved < 12 && performance.now() - drag.t0 < 450) act(e.clientX, e.clientY); });
 addEventListener('keydown', e => { if (mode !== 'play') return; if (/^(Key[WASD]|Arrow|Space|Shift)/.test(e.code)) { e.preventDefault(); if (!e.repeat) usePc(true); keys.add(e.code); if (/^Shift/.test(e.code) && !e.repeat && key('KeyW', 'ArrowUp')) { toast(t.run, '', 'bad'); audio.wrong(); } } if (e.code === 'KeyE' && !e.repeat) act(locked ? innerWidth / 2 : cursor.x, locked ? innerHeight / 2 : cursor.y); });
 addEventListener('keyup', e => keys.delete(e.code));
-addEventListener('blur', release); addEventListener('contextmenu', e => e.preventDefault());
+addEventListener('blur', release); addEventListener('contextmenu', e => { if (e.target !== $('#whoIn')) e.preventDefault(); });
 document.addEventListener('visibilitychange', () => { if (document.hidden) { release(); audio.ctx?.suspend(); } else audio.ctx?.resume(); });
 
 /* ---- what can you check or pick up, and what are you pointing at ---- */
@@ -383,6 +390,24 @@ function stumble(b, hold) {   // the open dock was not reported: the box hides y
   })));
 }
 
+/* ---- what you would hear, also on the screen: a forklift is near, where it is, and whether it is coming at you ---- */
+let warned = '', warnDir = ''; const buzzed = new Set();   // one short buzz when it comes near, one double buzz when it turns red
+function warn(me, nose) {
+  let now = null;
+  for (const c of [...crossings, behind]) {
+    const b = c.truck; if (b.state !== 'run' || c.done) continue;
+    const dx = b.x - me.x, dz = b.z - me.z, dist = Math.hypot(dx, dz), along = -(dx * b.dir.x + dz * b.dir.z); if (dist > 13 || along < -1) continue;   // too far to hear, or already past you
+    const soon = along / b.cfg.speed < 3, red = b.hold || (soon && c !== behind && (inFront(b, me, -1, 99, 1.7) || inFront(b, nose, -1, 99, 1.3) || (P.v > 0.5 && P.s > c.lineS - 1.2)));
+    if (!now || red > now.red || (red === now.red && dist < now.dist)) now = { id: c.id || 'behind', red, dist, a: wrap(yawTo(dx, dz) - P.yaw), back: b.cfg.reversing };
+  }
+  const el = $('#alert'), edge = $('#edge'), key = now ? now.id + (now.red ? '!' : '') : '';
+  if (key !== warned) { if (now && !buzzed.has(key) && !buzzed.has(now.id + '!')) { buzzed.add(key); navigator.vibrate?.(now.red ? [90, 50, 90] : 70); } if (!now) { el.classList.remove('on'); edge.className = ''; } warned = key; warnDir = now ? warnDir : ''; }
+  if (!now) return;
+  const half = Math.min(0.6, Math.atan(Math.tan(camera.fov * Math.PI / 360) * camera.aspect)), off = Math.abs(now.a), keep = d => warnDir === d ? 0.15 : 0, dir = off < half + keep('mid') ? 'mid' : off > 2.3 - keep('rear') ? 'rear' : now.a > 0 ? 'left' : 'right'; warnDir = dir;
+  el.className = `on ${dir}${now.red ? ' red' : ''}`; edge.className = `${dir}${now.red ? ' red' : ''}`; el.querySelector('.dir').style.transform = `rotate(${(-now.a * 57.3).toFixed(0)}deg)`;
+  const word = now.back ? t.aBack : { mid: t.aAhead, rear: t.aBehind, left: t.aLeft, right: t.aRight }[dir]; if (el.dataset.w !== word) { el.dataset.w = word; el.querySelector('b').textContent = t.aTruck; el.querySelector('span').textContent = word; }
+}
+
 /* ---- one step of the walk ---- */
 const here = () => { const p = beside(at(P.s), heading(P.s), P.o); return { x: p.x + (P.off?.x || 0), z: p.z + (P.off?.z || 0) }; };
 const pitchTo = l => { const q = beside(at(P.s), heading(P.s), P.o); return Math.atan2(l.y - EYE, Math.hypot(l.x - q.x, l.z - q.z)) * 0.85; };
@@ -416,7 +441,7 @@ function play(dt) {
   const give = inFront(behind.truck, me, 1.5, 6.5, 1.5) || inFront(behind.truck, nose, 1.5, 6.5, 1.1); if (give && !behind.truck.hold) audio.horn(); behind.truck.hold = give;
   for (const c of [...crossings, behind]) stepTruck(c, dt);
   if (behind.state === 'run') { const b = behind.truck, d = Math.hypot(b.x - me.x, b.z - me.z), gap = Math.max(0, Math.abs(b.z - me.z) - 0.55); if (!P.frozen && Math.abs(b.x - me.x) < 6 && Math.abs(wrap(yawTo(b.x - me.x, b.z - me.z) - P.yaw)) < 0.6) behind.seen = true; if (d < behind.min) { behind.min = d; behind.side = gap; behind.atShelf = gate?.id === site.passBehind.at; marks.behind = rec.length; } }
-  hints();
+  hints(); warn(me, nose);
   for (const [id, m] of [['rack', 9], ['exit', 8], ['load', 7]]) if (results[id] === undefined && P.s > sAt(id) + m) results[id] = 'no';
 
   recT -= dt; if (recT <= 0) { recT += 0.1; rec.push({ x: me.x, z: me.z, yaw: P.yaw, v: Math.hypot(P.v, P.vo), cart: [q.x, q.z, P.cartYaw], dock: world.openDoor.position.y, box: held(), me: holds(), him: carry?.pair && !carry.held && carry.hr > 0.02 ? [...hl.toArray(), ...hr.toArray(), carry.hr] : null, help: world.helper.visible ? [world.helper.position.x, world.helper.position.z, world.helper.rotation.y] : null, trucks: trucks.map(t => t.obj.visible ? [t.x, t.z, t.speed] : null) }); }
@@ -470,7 +495,14 @@ function showEnd() {
   const pics = { lift: 'lift', rack: 'rack', corner: 'corner', exit: 'exit', load: 'load', reverse: 'truck', dock: 'dock' }, names = { lift: t.nLift, rack: t.nRack, corner: t.nCorner, exit: t.nExit, load: t.nLoad, reverse: t.nReverse, dock: t.nDock };
   for (const id of site.scored) { const li = document.createElement('li'), good = results[id] === 'ok'; if (good) li.className = 'ok'; li.innerHTML = `<svg><use href="#i-${pics[id]}"/></svg><span></span><svg><use href="#i-${good ? 'ok' : 'no'}"/></svg>`; li.querySelector('span').textContent = names[id]; list.append(li); }
   const abc = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789', rnd = crypto.getRandomValues(new Uint8Array(4)); $('#eCode small').textContent = t.code; $('#eCode b').textContent = `D${ok}-${[...rnd].map(n => abc[n % abc.length]).join('')}`; $('#eAgain').textContent = t.again;
-  $('#eDemo').textContent = `${t.time} ${m}:${sec} · ${t.checked.replace('{n}', reported.size)} · ${t.demo}${site.contact ? ' ' + site.contact : ''}`; $('#end').hidden = false;
+  const row = (id, name, value) => { $(id).hidden = !value; $(id + ' dt').textContent = name; $(id + ' dd').textContent = value; };
+  $('#cTitle').textContent = t.cert; row('#cWho', t.cWho, $('#whoIn').value.trim().replace(/\s+/g, ' ')); row('#cDate', t.cDate, new Intl.DateTimeFormat(lang === 'en' ? 'en-GB' : lang, { dateStyle: 'long', timeStyle: 'short' }).format(new Date())); row('#cSite', t.cSite, site.name);
+  $('#eTime').textContent = `${t.time} ${m}:${sec} · ${t.checked.replace('{n}', reported.size)}`; own(); $('#end').hidden = false; $('#end').scrollTop = 0;
+}
+// For the warehouse manager: whose demo this is and what can be changed. Values between [ ] are not filled in yet and do not become a link.
+function own() {
+  const c = site.contact; $('#own').hidden = !c; if (!c) return; $('#ownT').textContent = t.ownT; $('#ownT').hidden = !site.demo; $('#ownText').textContent = `${site.demo ? t.ownText + ' ' : ''}${t.ownAsk}`; const list = $('#ownWho'); list.replaceChildren();
+  for (const [kind, to] of [['name', ''], ['email', 'mailto:'], ['phone', 'tel:']]) { const v = c[kind]; if (!v) continue; const real = to && v[0] !== '[', el = document.createElement(real ? 'a' : 'span'); el.textContent = v; if (real) el.href = to + (kind === 'phone' ? v.replace(/[^+\d]/g, '') : v); if (kind === 'name') el.className = 'n'; list.append(el); }
 }
 $('#eAgain').onclick = () => { audio.tick(); $('#end').hidden = true; replay.stop(); lock(); begin(); };
 
@@ -499,7 +531,8 @@ function frame(now) {
 }
 // For tests: run the demo without waiting for real time (see tools/).
 window.demo = { manual: false, step(dt, n = 1) { for (let i = 0; i < n; i++) step(dt); renderer.render(scene, camera); }, get P() { return P; }, get mode() { return mode; }, get gate() { return gate; }, get gates() { return gates; }, get results() { return results; }, get rec() { return rec; }, get marks() { return marks; }, get pc() { return pc; }, get locked() { return locked; }, get reported() { return reported; }, get carry() { return carry; }, me: here, rig: () => holds(), get lifts() { return lifts; },
-  crossings, behind, world, camera, renderer, scene, replay, dots, hands, cart, boxes, heading, sAt, total, setHold, report, unreport(id) { reported.delete(id); delete results[id]; dots.find(d => d.id === id).state = ''; }, takeBox, tapAt: act, look, begin, reset, site, audio, keys };
-reset(); texts(); resize(); step(0); renderer.compile(scene, camera); document.body.classList.remove('loading');
+  crossings, behind, world, camera, renderer, scene, replay, dots, hands, cart, boxes, heading, sAt, total, setHold, report, unreport(id) { reported.delete(id); delete results[id]; dots.find(d => d.id === id).state = ''; }, takeBox, tapAt: act, look, begin, showEnd, reset, site, audio, keys };
+reset(); texts(); resize(); step(0); await loading(0.97, 6);
+await Promise.race([renderer.compileAsync(scene, camera), new Promise(r => setTimeout(r, 8000))]); renderer.render(scene, camera); await loading(1, 0.15); document.body.classList.remove('loading');
 if (params.has('go')) { $('#menu').hidden = true; begin(); }   // skips the menu, for quick tests
 requestAnimationFrame(n => { last = n; frame(n); });
