@@ -10,10 +10,10 @@ export default {
   // Anything between [ ] is still a placeholder. Leave a line out and it is not shown; contact: null hides the whole block.
   contact: {
     name: 'Jaro Tiebosch',
-    email: 'Jaro.Tiebosch@hotmail.com',
+    email: 'jaro@proefronde.nl',
     phone: '0657752219',
   },
-  languages: ['nl', 'en', 'pl', 'ro', 'tr', 'bg', 'uk'],   // uk = Ukrainian, shown as UA
+  languages: ['nl', 'en', 'pl', 'ro', 'bg', 'uk', 'es', 'tr'],   // most spoken by agency workers first; uk = Ukrainian, shown as UA. Eight fit in two rows
 
   size: { x: 44, z: 34, h: 8.6 },
   racks: { rowsX: [4.0, 9.8, 15.6, 21.4, 27.2, 33.0], z0: 5, bays: 5, bay: 2.8, depth: 1.05, gap: 0.1, levels: [0, 1.95, 3.75, 5.5] },
