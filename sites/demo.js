@@ -50,14 +50,14 @@ export default {
     { id: 'pick2', label: 'A-07', row: 0, side: 1, bay: 1, slot: 1, kg: 9, low: true },
     { id: 'pick3', label: 'W-01', shelf: { x: 17.2 }, count: 3 },
     { id: 'pick4', label: 'C-09', row: 3, side: 0, bay: 2, slot: 1, kg: 28 },
-    { id: 'pick5', label: 'D-34', dock: { x: 34, z: 32.7 } },
+    { id: 'pick5', label: 'D-34', dock: { x: 34, z: 34.66, floor: 32.7 } },
   ],
   hazards: {
     film: { x: 1.6, z: 27.2 },
     rack: { row: 1, side: 0, z: 10.6, scored: true },
     load: { row: 2, side: 1, bay: 3, slot: 1, scored: true },   // a pallet hanging out of the rack
     exit: { x: 12.5, scored: true },
-    dock: { x: 34, scored: true },
+    dock: { x: 34, scored: true },        // the truck is not locked to the dock: red light, and it drives off while you take the box
   },
   fine: [   // things you can check that are in order
     { key: 'Ext', x: 0.14, y: 1.05, z: 27 }, { key: 'Rack', x: 6.2, y: 1, z: 13.4 }, { key: 'Mirror', x: 6.3, y: 2.95, z: 4.8 }, { key: 'Ext', x: 10.2, y: 1.05, z: 0.14 },

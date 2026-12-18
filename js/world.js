@@ -63,17 +63,26 @@ export function buildWorld(scene, site) {
   };
   let openDoor;
   for (const d of docks) { const g = dockDoor(); g.position.set(d.x, d.state === 'closed' ? 0 : 3.05, D + 0.05); group.add(g); if (d.state === 'open') openDoor = g; }
-  for (const d of docks.filter(d => d.state === 'trailer')) {   // look into a docked trailer
-    const b = new Builder(), z0 = D + 0.2, L = 12;
-    b.box(M.wood, 2.5, 0.1, L, d.x, -0.05, z0 + L / 2); b.box(M.white, 0.06, 2.8, L, d.x - 1.27, 1.4, z0 + L / 2); b.box(M.white, 0.06, 2.8, L, d.x + 1.27, 1.4, z0 + L / 2);
-    b.box(M.white, 2.6, 0.06, L, d.x, 2.8, z0 + L / 2); b.box(M.white, 2.6, 2.8, 0.1, d.x, 1.4, z0 + L);
-    for (let i = 0; i < 4; i++) for (const s of [-1, 1]) {
-      palletGeo(b, M.wood, d.x + s * 0.62, 0, z0 + 6.4 + i * 1.3, 1.1, 1.1);
-      for (let y = 0; y < 4; y++) for (const u of [-0.27, 0.27]) for (const v of [-0.27, 0.27]) b.box(y % 2 ? M.box0 : M.box1, 0.52, 0.42, 0.52, d.x + s * 0.62 + u, 0.36 + y * 0.43, z0 + 6.4 + i * 1.3 + v);
+  // A trailer against the dock: you look into it. `gone` metres away from the wall; the roof comes off when you look from above.
+  const trailer = (x, first) => {
+    const b = new Builder(), lid = new Builder(), g = new THREE.Group(), L = 12;
+    b.box(M.wood, 2.5, 0.1, L, 0, -0.05, L / 2); b.box(M.white, 0.06, 2.8, L, -1.27, 1.4, L / 2); b.box(M.white, 0.06, 2.8, L, 1.27, 1.4, L / 2); b.box(M.white, 2.6, 2.8, 0.1, 0, 1.4, L); lid.box(M.white, 2.6, 0.06, L, 0, 2.8, L / 2);
+    b.box(M.dark, 2.5, 0.2, 0.1, 0, -0.2, 0.06); b.box(M.dark, 2.3, 0.12, 0.1, 0, -0.78, 0.1); for (const s of [-1, 1]) { b.box(M.red, 0.3, 0.12, 0.04, s * 1.0, -0.2, -0.005); b.box(M.dark, 0.12, 0.3, L - 0.4, s * 0.5, -0.25, L / 2); b.box(M.dark, 0.08, 0.5, 0.08, s * 0.8, -0.5, 0.14); for (let i = 0; i < 3; i++) b.cyl(M.black, 0.48, 0.48, 0.3, s * 1.0, -0.77, 2.2 + i * 1.3, 0, 0, Math.PI / 2); }
+    for (let i = 0; first + i * 1.3 < L - 0.6; i++) for (const s of [-1, 1]) {
+      palletGeo(b, M.wood, s * 0.62, 0, first + i * 1.3, 1.1, 1.1);
+      for (let y = 0; y < 4; y++) for (const u of [-0.27, 0.27]) for (const v of [-0.27, 0.27]) b.box(y % 2 ? M.box0 : M.box1, 0.52, 0.42, 0.52, s * 0.62 + u, 0.36 + y * 0.43, first + i * 1.3 + v);
     }
-    group.add(b.build());
-  }
-  const od = docks.find(d => d.state === 'open'); let dayLight;
+    const roofs = lid.build(); g.add(b.build(), roofs); g.position.set(x, 0, D + 0.2); group.add(g); lids.push(roofs); return g;
+  }, lids = [];
+  // Light next to a dock: green = the truck is locked, red = it can drive off.
+  const dockLight = x => {
+    const y = 1.95, z = D - 0.08, on = { red: new THREE.MeshBasicMaterial({ color: '#ff2a2a', toneMapped: false }), green: new THREE.MeshBasicMaterial({ color: '#1fe07a', toneMapped: false }) }, off = { red: std('#4a1214', { roughness: 0.4 }), green: std('#0d3a22', { roughness: 0.4 }) };
+    solid.rbox(M.black, 0.34, 0.66, 0.16, 0.04, x, y, z);
+    const lamp = (k, dy) => { const m = new THREE.Mesh(new THREE.CircleGeometry(0.115, 24), off[k]); m.rotation.y = Math.PI; m.position.set(x, y + dy, z - 0.085); group.add(m); const h = plane(1.1, 1.1, new THREE.MeshBasicMaterial({ map: T.glow(k === 'red' ? '255,50,50' : '60,235,135'), transparent: true, opacity: 0.6, blending: THREE.AdditiveBlending, depthWrite: false }), x, y + dy, z - 0.1, Math.PI); return { m, h }; }, l = { red: lamp('red', 0.155), green: lamp('green', -0.155) };
+    return c => { for (const k in l) { l[k].m.material = k === c ? on[k] : off[k]; l[k].h.visible = k === c; } };
+  };
+  docks.forEach(d => { if (d.state === 'trailer') { trailer(d.x, 6.4); dockLight(d.x + 1.86)('green'); } else if (d.state === 'closed') dockLight(d.x + 1.86)(''); });
+  const od = docks.find(d => d.state === 'open'), truck = trailer(od.x, 3.2), signal = dockLight(od.x + 1.86), lip = new THREE.Group(); let dayLight;
   { // outside, seen through the open door
     plane(44, 22, basicMap(T.yard()), od.x, 5.6, D + 26, Math.PI);
     const a = new THREE.Mesh(new THREE.PlaneGeometry(44, 27), std('#7d8286', { roughness: 0.95, emissive: '#6d7377', emissiveIntensity: 0.5 })); a.rotation.x = -Math.PI / 2; a.position.set(od.x, -1.25, D + 13.4); group.add(a);
@@ -82,7 +91,9 @@ export function buildWorld(scene, site) {
     solid.box(M.yellow, 3.1, 0.012, 0.1, od.x, 0.006, D + 0.13);
     dayLight = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 5), new THREE.MeshBasicMaterial({ map: T.glow('225,240,255'), transparent: true, opacity: 0.4, blending: THREE.AdditiveBlending, depthWrite: false }));
     dayLight.rotation.x = -Math.PI / 2; dayLight.position.set(od.x, 0.02, D - 1.6); group.add(dayLight);
+    const b = new Builder(); b.box(M.steel, 2.1, 0.015, 0.36, 0, 0, 0.18); lip.add(b.build()); lip.position.set(od.x, 0.012, D + 0.1); group.add(lip);   // the plate that bridges the gap; it drops when the truck is gone
   }
+  const dock = { gone: 0, color: 'red', set(gone, color) { this.gone = gone; this.color = color; truck.position.z = D + 0.2 + gone; truck.visible = gone < 13; lip.rotation.x = Math.min(1, Math.max(0, gone - 0.25) * 5) * 1.45; dayLight.material.opacity = Math.min(1, gone / 3) * 0.4; signal(color); }, roofs(on) { for (const l of lids) l.visible = on; } };
 
   /* ---- roof: hidden while we look from above ---- */
   const totalD = racks.depth * 2 + racks.gap;
@@ -189,8 +200,8 @@ export function buildWorld(scene, site) {
       set.forEach((k, i) => { const b = target(0.31, 0.3, 0.31, maps[k] ||= T.shapeBox(k), x - 0.38 + (i % 3) * 0.38, 0.65 + Math.floor(i / 3) * 0.43, 0.355); b.userData.shape = k; boxes.push(b); });
       label(p.label, 0.8, 0.32, x, 2.5, 0.06, 0); picks[p.id] = { ...p, want: 'star', out: { x: 0, z: 1 }, look: new THREE.Vector3(x, 1.3, 0.3), boxes };
     } else {
-      const b = target(0.55, 0.42, 0.45, brown, p.dock.x, 0.21, p.dock.z, Math.PI / 2 - 0.3), sh = shadowBlob(0.9, 0.8); sh.position.y = -0.2; b.add(sh);
-      picks[p.id] = { ...p, out: { x: Math.cos(b.rotation.y), z: -Math.sin(b.rotation.y) }, look: new THREE.Vector3(p.dock.x, 1.0, p.dock.z), boxes: [b] };
+      const b = target(0.55, 0.42, 0.45, brown, p.dock.x, 0.21, p.dock.z, Math.PI / 2 - 0.12), sh = shadowBlob(0.9, 0.8); sh.position.y = -0.2; b.add(sh);
+      picks[p.id] = { ...p, out: { x: Math.cos(b.rotation.y), z: -Math.sin(b.rotation.y) }, look: new THREE.Vector3(p.dock.x + 0.9, 1.0, p.dock.z), boxes: [b] };
     }
   }
 
@@ -285,7 +296,7 @@ export function buildWorld(scene, site) {
   proxy('rack', 0.9, 2.2, 1.5, racks.rowsX[dmg.row] + (dmg.side ? totalD : 0), 1.0, dmg.z, 'Rack', [racks.rowsX[dmg.row] + (dmg.side ? totalD : 0) + (dmg.side ? 0.3 : -0.3), 1.0, dmg.z]);
   proxy('load', 1.3, 1.3, 1.3, loadAt.x, loadAt.y, loadAt.z, 'Load', [loadAt.x + (ld.side ? 0.3 : -0.3), loadAt.y, loadAt.z]);
   proxy('exit', 2.5, 2.4, 1.2, ex.x + 0.2, 1.2, 0.5, 'Exit', [ex.x - 0.2, 1.75, 0.5]);
-  proxy('dock', 3.2, 3.2, 1.4, od.x, 1.6, D + 0.1, 'Dock', [od.x, 1.9, D]);
+  proxy('dock', 0.9, 1.3, 0.5, od.x + 1.86, 1.95, D - 0.1, 'Light', [od.x + 1.86, 1.48, D - 0.2]); hz.dockAt = new THREE.Vector3(od.x + 0.4, 0, D + 0.1);   // the light is what you report, the edge is where it happens
   site.fine.forEach((f, i) => { const big = f.key === 'Dock' ? 2.6 : f.key === 'Load' ? 1 : 0.7; proxy('fine' + i, big, big, big, f.x, f.y, f.z, f.key, null, true); });
   const cart = makeCart(); group.add(cart);
 
@@ -295,5 +306,5 @@ export function buildWorld(scene, site) {
     clock += dt; const busy = Math.sin(clock * 0.5) > -0.5; kl.set(41.33, 1.035 + (busy ? Math.abs(Math.sin(clock * 9)) * 0.018 : 0), 26.02); kr.set(41.33, 1.035 + (busy ? Math.abs(Math.sin(clock * 7.3 + 1)) * 0.018 : 0), 25.76); packer.userData.grab(kl, kr, 1);
     for (const p of [packer, other]) { const near = you && Math.hypot(you.x - p.position.x, you.z - p.position.z) < 6.5; p.userData.look(near ? you : p === packer ? desk : null); p.userData.tick(dt); }
   }, desk = new THREE.Vector3(41.17, 1.4, 25.6);
-  return { live, group, top, aabbs, solids, picks, gear, helper, cart, hazards: hz, proxies, openDoor, dayLight, colleagues: [packer, other] };
+  return { live, group, top, aabbs, solids, picks, gear, helper, cart, hazards: hz, proxies, openDoor, dayLight, dock, colleagues: [packer, other] };
 }

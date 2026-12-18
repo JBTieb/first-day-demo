@@ -40,6 +40,12 @@ export class Audio {
   tick() { this.tone(520, 0.05, { vol: 0.06 }); }
   shock() { this.burst(900, 0.7, 0.5, 0.5); this.tone(90, 0.5, { type: 'sawtooth', vol: 0.25, to: 40 }); }   // brakes
   horn() { for (const f of [392, 494]) this.tone(f, 0.6, { type: 'sawtooth', vol: 0.13 }); }
+  lock() { this.burst(1400, 0.12, 0.3, 1.2); this.tone(120, 0.18, { type: 'triangle', vol: 0.3, to: 60 }); this.tone(880, 0.12, { vol: 0.1, at: 0.2 }); }   // wheel lock clicks shut, light goes green
+  air() { this.burst(5200, 0.7, 0.4, 0.4, 'highpass'); }   // the brakes of a truck come off
+  lorry(vol, speed) {   // a truck with its engine running
+    const c = this.ctx; if (!c) return; if (!this.diesel) { if (!vol) return; const g = c.createGain(), o = c.createOscillator(), p = c.createOscillator(), m = c.createGain(), f = c.createBiquadFilter(); g.gain.value = 0; o.type = 'sawtooth'; p.type = 'square'; m.gain.value = 0.4; f.type = 'lowpass'; f.frequency.value = 210; o.connect(f); p.connect(m).connect(f); f.connect(g).connect(this.master); o.start(); p.start(); this.diesel = { g, o, p }; }
+    const t = c.currentTime, d = this.diesel; d.g.gain.setTargetAtTime(vol * 0.3, t, 0.12); d.o.frequency.setTargetAtTime(41 + speed * 11, t, 0.1); d.p.frequency.setTargetAtTime(20.5 + speed * 5.5, t, 0.1);
+  }
   door() { this.burst(300, 1.3, 0.3, 0.7); }
   // one continuous voice per forklift: motor hum + tyres, placed left or right of the listener
   truck(id, dist, side, speed, reversing, dt) {
@@ -52,5 +58,5 @@ export class Audio {
     const t = c.currentTime, near = clamp(1 - dist / 17, 0, 1) ** 2; v.g.gain.setTargetAtTime(near * (speed > 0.05 ? 0.75 : 0.12), t, 0.08); v.o.frequency.setTargetAtTime(46 + speed * 16, t, 0.1); v.w.frequency.setTargetAtTime(300 + speed * 190, t, 0.1); if (v.p.pan) v.p.pan.setTargetAtTime(clamp(side, -1, 1) * 0.85, t, 0.06);
     v.beep -= dt; if (reversing && v.beep <= 0 && near > 0) { v.beep = 0.85; this.tone(1180, 0.36, { type: 'square', vol: 0.02 + near * 0.09, out: v.p }); }
   }
-  quiet() { if (!this.ctx) return; this.wheels(0); for (const v of this.trucks.values()) v.g.gain.setTargetAtTime(0, this.ctx.currentTime, 0.1); }
+  quiet() { if (!this.ctx) return; this.wheels(0); this.lorry(0, 0); for (const v of this.trucks.values()) v.g.gain.setTargetAtTime(0, this.ctx.currentTime, 0.1); }
 }

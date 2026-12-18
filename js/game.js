@@ -76,7 +76,7 @@ function reset() {
   for (const c of crossings) { Object.assign(c, { state: 'wait', stop: 0, near: false, done: false, min: 99 }); resetTruck(c.truck); }
   Object.assign(behind, { state: 'wait', min: 99, seen: false, atShelf: false }); resetTruck(behind.truck);
   for (const p of Object.values(world.picks)) p.left = p.count || 1; for (const b of boxes) { homeBox(b); b.userData.takenAt = b.userData.placedAt = 1e9; }
-  world.hazards.film.visible = true; world.openDoor.position.y = 3.05; world.dayLight.visible = true; world.top.visible = true; cart.visible = true;
+  world.hazards.film.visible = true; world.openDoor.position.y = 3.05; world.dayLight.visible = true; world.dock.set(0, 'red'); world.dock.roofs(true); Object.assign(lorry, { on: true, go: false, v: 0 }); world.top.visible = true; cart.visible = true;
   for (const d of dots) d.state = ''; renderer.shadowMap.needsUpdate = true; scanner(); warned = warnDir = ''; buzzed.clear(); $('#alert').className = $('#edge').className = ''; $('#alert').dataset.w = '';
 }
 const tween = (dur, fn, end) => { tweens.push({ t: 0, dur, fn, end }); }, later = (sec, fn) => tween(sec, () => {}, fn);   // game time, not clock time
@@ -181,7 +181,12 @@ function report(id) {
   if (d.m.userData.fine) { audio.tick(); toast(t['i' + d.m.userData.key], t.fine, 'calm'); return; }
   marks[id] = rec.length; audio.good();
   if (id === 'film') { toast(t.reported, t.filmDone); world.hazards.film.visible = false; gates.find(g => g.id === 'film').done = true; if (gate?.id === 'film') finishGate(); return; }
-  results[id] = 'ok'; toast(t.reported, { rack: t.rRack, load: t.rLoad, exit: t.rExit, dock: t.rDock }[id]); if (id === 'dock') closeDock();
+  results[id] = 'ok'; toast(t.reported, { rack: t.rRack, load: t.rLoad, exit: t.rExit, dock: t.rDock }[id]); if (id === 'dock') later(0.7, () => { audio.lock(); lorry.on = false; world.dock.set(0, 'green'); });
+}
+const lorry = { on: true, v: 0, go: false };   // the truck with your last box: engine running, not locked to the dock
+function stepLorry(dt, me) {
+  if (lorry.go) { lorry.v = Math.min(5, lorry.v + dt * 1.5); world.dock.set(world.dock.gone + lorry.v * dt, 'red'); }
+  audio.lorry(lorry.on ? clamp(1 - (Math.hypot(me.x - site.hazards.dock.x, me.z - site.size.z) - 2) / 13, 0, 1) ** 2 * clamp(1 - world.dock.gone / 14, 0, 1) : 0, lorry.v);
 }
 function closeDock() { audio.door(); tween(1.5, k => { world.openDoor.position.y = 3.05 * (1 - ease(k)); }, () => { world.dayLight.visible = false; }); }
 function finishGate() { gate.done = true; gate = null; hint(''); scanner(); }
@@ -238,12 +243,13 @@ function walkUp(c, out, gap = 0.4) {   // walk to the box, bend your knees and t
   return [all, k => { const t = k * all; stride(r, ease(Math.min(1, t / dur))); P.yaw = y0 + turn * ease(Math.min(1, t / Math.min(0.8, dur))); c.reach = ease(clamp((t - dur + 0.3) / 0.6, 0, 1)); }];
 }
 function liftAlone(b) {
-  const p = gate.pick, out = p.out, c = pickUp(b, out), home = c.p.clone(), shelf = !!p.want, kg = p.kg, unsafe = gate.id === 'pick5' && !reported.has('dock'), slot = cart.userData.slots[boxesDone];
+  const p = gate.pick, out = p.out, c = pickUp(b, out), home = c.p.clone(), shelf = !!p.want, kg = p.kg, unsafe = !!p.dock && !reported.has('dock'), slot = cart.userData.slots[boxesDone];
   const far = p.dock ? 0 : shelf ? 0.4 : 0.45, hold = c.d / 2 + 0.2, y = CHEST + (0.3 - c.h) / 2; c.g = shelf ? 0 : 1;
   const pull = () => {   // slide it out towards you; halfway your hands move from the corners to the sides
     taken(b); c.stage = 'pull'; const a = here(), q = standAt({ x: home.x + out.x * far, z: home.z + out.z * far }, c, out, 0.24);
     return [far ? (kg ? 0.65 : 0.5) : 0.01, k => { const e = ease(k), m = far ? span(k, 0.3, 1) : 0; c.p.set(home.x + out.x * far * e, home.y + 0.012 * Math.min(1, k * 4), home.z + out.z * far * e); step2(lerp(a.x, q.x, m), lerp(a.z, q.z, m)); if (shelf) c.g = span(k, 0.5, 1); }];
   }, up = () => {   // straighten your legs, the box close to your body
+    if (unsafe) { lorry.go = true; audio.air(); }
     c.stage = 'lift'; const a = c.p.clone(), q = here(), z = { x: q.x - out.x * hold, z: q.z - out.z * hold }; return [kg ? 0.85 : 0.6, k => { const e = ease(k), m = span(k, 0.25, 1); c.p.set(lerp(a.x, z.x, m), lerp(a.y, y, e), lerp(a.z, z.z, m)); }];
   };
   seq([() => walkUp(c, out), pull, up], () => {
@@ -376,18 +382,17 @@ function nearMiss(c) {
     const s0 = P.s, back = Math.min(s0, c.lineS - 0.35), y1 = P.yaw, home = wrap(heading(back) - y1); tween(0.8, k => { P.s = lerp(s0, back, ease(k)); P.yaw = y1 + home * ease(k); }, () => { P.yaw = wrap(P.yaw); P.frozen = false; c.truck.hold = false; });
   })));
 }
-function stumble(b, hold) {   // the open dock was not reported: the box hides your feet and you take one step too far
-  results.dock = 'no'; reported.add('dock'); dots.find(d => d.id === 'dock').state = 'sent'; const d = site.hazards.dock, c = carry, f0 = c.f, turn = wrap(-Math.PI - f0), y = c.p.y, r = route(here(), { x: d.x - 0.1, z: site.size.z - 0.62 }); c.stage = 'carry'; c.pitch = -0.35;
-  tween(Math.max(1, r.len / 1.5), k => {
-    stride(r, ease(k)); P.yaw = c.f = f0 + turn * ease(k); const q = here(); if (k > 0.5) c.pitch = -1.0; if (!falling) c.p.set(q.x - Math.sin(c.f) * hold, y, q.z - Math.cos(c.f) * hold);
-    if (k > 0.62 && !falling) {   // the box slips out of your hands and shows how deep it is
-      marks.dock = rec.length; audio.shock(); navigator.vibrate?.(150); flash(); const from = c.p.clone(), end = new V3(d.x + 0.2, -1.03, site.size.z + 1.15), q0 = b.quaternion.clone(); c.held = c.loose = true; falling = b;
-      tween(0.62, j => { b.position.lerpVectors(from, end, j); b.position.y = lerp(from.y, end.y, j * j); b.quaternion.copy(q0).multiply(qa.setFromEuler(new THREE.Euler(-j * 1.57, j * 0.5, 0))); c.reach = 1 - 0.75 * ease(Math.min(1, j * 2)); }, () => audio.thud());
-    }
-  }, () => later(1.0, () => modal('dock', t.dockT, t.dockFall, () => {
-    const a = route(here(), ...around(here()).slice(0, -1), base()), y1 = P.yaw, look = gate.pick.look, w = base(), home = wrap(yawTo(look.x - w.x, look.z - w.z) - y1), r0 = c.reach; c.pitch = -0.1; c.stage = 'back';
-    tween(Math.max(1, a.len / 1.9), k => { stride(a, ease(k)); P.yaw = y1 + home * span(k, 0, 0.8); c.reach = r0 * (1 - span(k, 0, 0.3)); }, () => { falling = null; letGo(); homeBox(b); b.userData.edge.visible = true; b.userData.takenAt = 1e9; renderer.shadowMap.needsUpdate = true; }); closeDock(); toast(t.rDock);
-  })));
+function stumble(b, hold) {   // the red light was not reported: the truck drives off while you stand on the edge with the box
+  results.dock = 'no'; reported.add('dock'); dots.find(d => d.id === 'dock').state = 'sent'; const d = site.hazards.dock, c = carry, f0 = c.f, y0 = P.yaw, q = here(), D = site.size.z; c.stage = 'carry'; c.pitch = -0.62;
+  tween(0.5, k => { P.yaw = y0 + wrap(f0 - y0) * ease(k); c.p.y += 0.0006 * Math.sin(k * 40); }, () => {   // the box slips out of your hands into the gap, and you step back
+    marks.dock = rec.length; audio.shock(); audio.horn(); navigator.vibrate?.([60, 40, 150]); flash(); const from = c.p.clone(), end = new V3(d.x + 0.12, -1.03, D + 0.72), q0 = b.quaternion.clone(); c.held = c.loose = true; falling = b; c.pitch = -0.8; const gl0 = gl.clone(), gr0 = gr.clone(), wide = gl0.clone().sub(gr0).normalize();   // your hands open first, then the box drops between them
+    tween(0.6, j => { b.position.lerpVectors(from, end, j); b.position.y = lerp(from.y, end.y, j * j); b.quaternion.copy(q0).multiply(qa.setFromEuler(new THREE.Euler(-j * 1.57, Math.max(0, j - 0.45) * 0.9, 0))); const o = 0.07 * Math.min(1, j * 7); gl.copy(gl0).addScaledVector(wide, o); gr.copy(gr0).addScaledVector(wide, -o); c.reach = 1 - 0.7 * span(j, 0.45, 1); P.shake = (1 - j) * 0.04; }, () => { P.shake = 0; audio.thud(); });
+    tween(0.7, j => step2(lerp(q.x, d.x - 0.05, ease(j)), lerp(q.z, D - 0.22, ease(j)), 0.3));
+    later(1.9, () => modal('dock', t.dockT, t.dockFall, () => {
+      const a = route(here(), ...around(here()).slice(0, -1), base()), y1 = P.yaw, look = gate.pick.look, w = base(), home = wrap(yawTo(look.x - w.x, look.z - w.z) - y1), r0 = c.reach; c.pitch = -0.1; c.stage = 'back'; closeDock(); toast(t.dockShut);
+      tween(Math.max(1.6, a.len / 1.9), k => { stride(a, ease(k)); P.yaw = y1 + home * span(k, 0, 0.8); c.reach = r0 * (1 - span(k, 0, 0.3)); }, () => { falling = null; letGo(); homeBox(b); b.position.z = gate.pick.dock.floor; b.userData.edge.visible = true; b.userData.takenAt = 1e9; renderer.shadowMap.needsUpdate = true; });
+    }));
+  });
 }
 
 /* ---- what you would hear, also on the screen: a forklift is near, where it is, and whether it is coming at you ---- */
@@ -441,10 +446,10 @@ function play(dt) {
   const give = inFront(behind.truck, me, 1.5, 6.5, 1.5) || inFront(behind.truck, nose, 1.5, 6.5, 1.1); if (give && !behind.truck.hold) audio.horn(); behind.truck.hold = give;
   for (const c of [...crossings, behind]) stepTruck(c, dt);
   if (behind.state === 'run') { const b = behind.truck, d = Math.hypot(b.x - me.x, b.z - me.z), gap = Math.max(0, Math.abs(b.z - me.z) - 0.55); if (!P.frozen && Math.abs(b.x - me.x) < 6 && Math.abs(wrap(yawTo(b.x - me.x, b.z - me.z) - P.yaw)) < 0.6) behind.seen = true; if (d < behind.min) { behind.min = d; behind.side = gap; behind.atShelf = gate?.id === site.passBehind.at; marks.behind = rec.length; } }
-  hints(); warn(me, nose);
+  stepLorry(dt, me); hints(); warn(me, nose);
   for (const [id, m] of [['rack', 9], ['exit', 8], ['load', 7]]) if (results[id] === undefined && P.s > sAt(id) + m) results[id] = 'no';
 
-  recT -= dt; if (recT <= 0) { recT += 0.1; rec.push({ x: me.x, z: me.z, yaw: P.yaw, v: Math.hypot(P.v, P.vo), cart: [q.x, q.z, P.cartYaw], dock: world.openDoor.position.y, box: held(), me: holds(), him: carry?.pair && !carry.held && carry.hr > 0.02 ? [...hl.toArray(), ...hr.toArray(), carry.hr] : null, help: world.helper.visible ? [world.helper.position.x, world.helper.position.z, world.helper.rotation.y] : null, trucks: trucks.map(t => t.obj.visible ? [t.x, t.z, t.speed] : null) }); }
+  recT -= dt; if (recT <= 0) { recT += 0.1; rec.push({ x: me.x, z: me.z, yaw: P.yaw, v: Math.hypot(P.v, P.vo), cart: [q.x, q.z, P.cartYaw], dock: [world.openDoor.position.y, world.dock.gone, world.dock.color], box: held(), me: holds(), him: carry?.pair && !carry.held && carry.hr > 0.02 ? [...hl.toArray(), ...hr.toArray(), carry.hr] : null, help: world.helper.visible ? [world.helper.position.x, world.helper.position.z, world.helper.rotation.y] : null, trucks: trucks.map(t => t.obj.visible ? [t.x, t.z, t.speed] : null) }); }
   for (const c of trucks) { const dx = c.x - me.x, dz = c.z - me.z, d = Math.hypot(dx, dz), a = wrap(yawTo(dx, dz) - P.yaw); if (c.obj.visible) audio.truck(c.id, d, -Math.sin(a), c.speed, c.cfg.reversing && c.state === 'run' && !c.hold, dt); }
 }
 // The forklift behind the shelf is not a scored situation: its driver sees you and gives way, and you cannot walk into its side.
@@ -489,16 +494,27 @@ function finish() {
   modal('ok', t.done, t.doneSub, () => { $('#hud').hidden = true; mode = 'replay'; hands.visible = false; replay.start({ rec, marks, results, behind, t, liftAt, liftBad }); }, true, t.watch);
 }
 const replay = new Replay({ scene, camera, renderer, world, site, trucks, audio, ptAt, boxes, $, icon, onEnd: showEnd });
+let doneAt = new Date();
 function showEnd() {
   mode = 'end'; const ok = site.scored.filter(id => results[id] === 'ok').length, m = Math.floor(playT / 60), sec = String(Math.floor(playT % 60)).padStart(2, '0');
   $('#eScore').textContent = t.score.replace('{n}', ok).replace('{m}', site.scored.length); $('#eText').textContent = ok === site.scored.length ? t.scoreAll : t.scoreSome; const list = $('#eList'); list.replaceChildren();
   const pics = { lift: 'lift', rack: 'rack', corner: 'corner', exit: 'exit', load: 'load', reverse: 'truck', dock: 'dock' }, names = { lift: t.nLift, rack: t.nRack, corner: t.nCorner, exit: t.nExit, load: t.nLoad, reverse: t.nReverse, dock: t.nDock };
   for (const id of site.scored) { const li = document.createElement('li'), good = results[id] === 'ok'; if (good) li.className = 'ok'; li.innerHTML = `<svg><use href="#i-${pics[id]}"/></svg><span></span><svg><use href="#i-${good ? 'ok' : 'no'}"/></svg>`; li.querySelector('span').textContent = names[id]; list.append(li); }
-  const abc = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789', rnd = crypto.getRandomValues(new Uint8Array(4)); $('#eCode small').textContent = t.code; $('#eCode b').textContent = `D${ok}-${[...rnd].map(n => abc[n % abc.length]).join('')}`; $('#eAgain').textContent = t.again;
+  const abc = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789', rnd = crypto.getRandomValues(new Uint8Array(4)); $('#eCode small').textContent = t.code; $('#eCode b').textContent = `D${ok}-${[...rnd].map(n => abc[n % abc.length]).join('')}`; $('#eAgain').textContent = t.again; $('#eSend span').textContent = t.send;
   const row = (id, name, value) => { $(id).hidden = !value; $(id + ' dt').textContent = name; $(id + ' dd').textContent = value; };
-  $('#cTitle').textContent = t.cert; row('#cWho', t.cWho, $('#whoIn').value.trim().replace(/\s+/g, ' ')); row('#cDate', t.cDate, new Intl.DateTimeFormat(lang === 'en' ? 'en-GB' : lang, { dateStyle: 'long', timeStyle: 'short' }).format(new Date())); row('#cSite', t.cSite, site.name);
+  $('#cTitle').textContent = t.cert; row('#cWho', t.cWho, $('#whoIn').value.trim().replace(/\s+/g, ' ')); row('#cDate', t.cDate, new Intl.DateTimeFormat(lang === 'en' ? 'en-GB' : lang, { dateStyle: 'long', timeStyle: 'short' }).format(doneAt = new Date())); row('#cSite', t.cSite, site.name);
   $('#eTime').textContent = `${t.time} ${m}:${sec} · ${t.checked.replace('{n}', reported.size)}`; own(); $('#end').hidden = false; $('#end').scrollTop = 0;
 }
+// The employee sends the result with the app they choose themselves. Nothing goes through us and nothing is stored.
+// The message is in the first language of the site: the team leader has to be able to read it.
+function resultText() {
+  const l = site.languages[0], T = TEXT[l], ok = site.scored.filter(id => results[id] === 'ok').length, who = $('#whoIn').value.trim().replace(/\s+/g, ' '), name = { lift: T.nLift, rack: T.nRack, corner: T.nCorner, exit: T.nExit, load: T.nLoad, reverse: T.nReverse, dock: T.nDock };
+  return { title: [T.cert, who || site.name].join(' - '), text: [T.cert, '', ...(who ? [`${T.cWho}: ${who}`] : []), `${T.cDate}: ${new Intl.DateTimeFormat(l === 'en' ? 'en-GB' : l, { dateStyle: 'long', timeStyle: 'short' }).format(doneAt)}`, `${T.cSite}: ${site.name}`, T.score.replace('{n}', ok).replace('{m}', site.scored.length), '', ...site.scored.map(id => `${results[id] === 'ok' ? '✓' : '✗'} ${name[id]}`), '', `Code: ${$('#eCode b').textContent}`].join('\n') };
+}
+$('#eSend').onclick = async () => {
+  audio.tick(); const r = resultText(), mail = () => { location.href = `mailto:?subject=${encodeURIComponent(r.title)}&body=${encodeURIComponent(r.text.replace(/\n/g, '\r\n'))}`; };
+  if (!navigator.share) { mail(); return; } try { await navigator.share(r); } catch (e) { if (e.name !== 'AbortError' && e.name !== 'InvalidStateError') mail(); }   // closed the list themselves: nothing to do
+};
 // For the warehouse manager: whose demo this is and what can be changed. Values between [ ] are not filled in yet and do not become a link.
 function own() {
   const c = site.contact; $('#own').hidden = !c; if (!c) return; $('#ownT').textContent = t.ownT; $('#ownT').hidden = !site.demo; $('#ownText').textContent = `${site.demo ? t.ownText + ' ' : ''}${t.ownAsk}`; const list = $('#ownWho'); list.replaceChildren();

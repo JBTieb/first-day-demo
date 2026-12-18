@@ -21,7 +21,7 @@ export class Replay {
     this.$('#rNext').onclick = () => { this.audio.tick(); this.next(); };
   }
   start({ rec, marks, results, behind, t, liftAt, liftBad }) {
-    Object.assign(this, { rec, t, i: 0, held: null, playing: true, clock: 0 }); this.group.visible = true; this.world.top.visible = false; this.renderer.clippingPlanes = [this.clip]; this.scene.fog.near = 60; this.scene.fog.far = 160; for (const b of this.boxes) { b.material.emissiveIntensity = 0; b.userData.edge.visible = false; }
+    Object.assign(this, { rec, t, i: 0, held: null, playing: true, clock: 0 }); this.group.visible = true; this.world.top.visible = false; this.world.dock.roofs(false); this.renderer.clippingPlanes = [this.clip]; this.scene.fog.near = 60; this.scene.fog.far = 160; for (const b of this.boxes) { b.material.emissiveIntensity = 0; b.userData.edge.visible = false; }
     const nearest = p => { let best = 0, d = 1e9; rec.forEach((r, i) => { const q = Math.hypot(r.x - p.x, r.z - p.z); if (q < d) { d = q; best = i; } }); return best; }, hz = this.world.hazards, pick = (id, txt) => ({ ok: t[`p${txt}Ok`], luck: t[`p${txt}Luck`], no: t[`p${txt}No`] })[results[id]];
     const truckOf = id => this.trucks.findIndex(k => k.cfg.id === id), stops = [
       { id: 'rack', pic: 'rack', f: nearest(hz.rackAt), focus: hz.rackAt, r: 1.1, text: pick('rack', 'Rack'), res: results.rack }, { id: 'corner', pic: 'corner', f: marks.corner, truck: truckOf('corner'), text: pick('corner', 'Corner'), res: results.corner },
@@ -33,7 +33,7 @@ export class Replay {
     this.trail = []; rec.forEach((r, i) => { const l = this.trail.at(-1); if (!l || Math.hypot(r.x - l.x, r.z - l.z) > 0.45) this.trail.push({ x: r.x, z: r.z, i }); }); const o = new THREE.Object3D(); o.rotation.x = -Math.PI / 2; this.trail.slice(0, 600).forEach((p, n) => { o.position.set(p.x, 0.045, p.z); o.updateMatrix(); this.dots.setMatrixAt(n, o.matrix); }); this.dots.instanceMatrix.needsUpdate = true;
     const d = this.$('#rDots'); d.replaceChildren(...this.stops.map(() => document.createElement('i'))); this.$('#replay').hidden = false; this.$('#rNext').textContent = t.next; this.apply(0); this.cam.set(this.me.position.x, 22, this.me.position.z + 6); this.look.copy(this.me.position);
   }
-  stop() { this.group.visible = false; this.world.top.visible = true; this.renderer.clippingPlanes = []; this.scene.fog.near = 26; this.scene.fog.far = 78; this.$('#replay').hidden = true; this.$('#replay .card').classList.remove('on'); }
+  stop() { this.group.visible = false; this.world.top.visible = true; this.world.dock.roofs(true); this.renderer.clippingPlanes = []; this.scene.fog.near = 26; this.scene.fog.far = 78; this.$('#replay').hidden = true; this.$('#replay .card').classList.remove('on'); }
   apply(i) {
     const a = this.rec[Math.floor(i)], b = this.rec[Math.min(this.rec.length - 1, Math.floor(i) + 1)], k = i % 1, x = lerp(a.x, b.x, k), z = lerp(a.z, b.z, k), dx = b.x - a.x, dz = b.z - a.z, yaw = a.yaw + wrap(b.yaw - a.yaw) * k;
     this.me.position.set(x, 0, z); const push = a.me && !a.box && Math.hypot(a.x - a.cart[0], a.z - a.cart[1]) < 0.05, body = push ? a.cart[2] : a.box || Math.hypot(dx, dz) <= 0.03 ? yaw : Math.atan2(-dx, -dz); this.me.userData.look(L.set(x - Math.sin(yaw) * 4, 1.3, z - Math.cos(yaw) * 4));   // your body behind the cart, your head where you looked
@@ -46,7 +46,7 @@ export class Replay {
       const u = m.userData, n = a.box?.[0] === this.boxes.indexOf(m) ? a.box : null, on = !n && i >= u.placedAt; m.visible = true; if (on) { if (m.parent !== cart) cart.add(m); m.position.copy(u.slot.p); m.rotation.set(0, u.slot.y, 0); continue; }
       if (m.parent === cart) this.world.group.add(m); if (n) { const q = b.box?.[0] === n[0] ? b.box : n; m.position.set(mix(n, q, 1), mix(n, q, 2), mix(n, q, 3)); m.rotation.set(0, n[4] + wrap(q[4] - n[4]) * k, 0); } else { m.position.copy(u.home.p); m.rotation.set(0, u.home.y, 0); }
     }
-    this.world.openDoor.position.y = lerp(a.dock, b.dock, k); this.dots.count = Math.max(1, this.trail.filter(p => p.i <= i).length);
+    this.world.openDoor.position.y = mix(a.dock, b.dock, 0); this.world.dock.set(mix(a.dock, b.dock, 1), a.dock[2]); this.dots.count = Math.max(1, this.trail.filter(p => p.i <= i).length);
   }
   hold(s) {
     this.held = s; const state = s.res === 'ok' ? 'ok' : s.res === 'info' ? 'info' : 'no'; this.$('#rDots').children[this.k].className = state; this.$('#rText').textContent = s.text; this.icon(this.$('#rPic'), s.pic); this.$('#replay .pic').className = 'pic' + (state === 'no' ? ' bad' : state === 'info' ? ' warn' : ''); this.$('#replay .card').classList.add('on'); state === 'ok' ? this.audio.good() : this.audio.wrong();
