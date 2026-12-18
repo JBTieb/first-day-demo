@@ -58,7 +58,7 @@ body #hint.low { bottom: calc(34px + var(--safe-b)); }
 #aim { display: none; left: 50%; top: 50%; width: 8px; height: 8px; margin: -4px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 2px rgba(16,32,43,.7); } .locked[data-mode="play"] #aim { display: block; } .aiming #aim { background: var(--accent); transform: scale(1.5); }
 .pc.aiming:not(.locked) #scene { cursor: pointer; }
 body:not([data-mode="play"]) #dots, body:not([data-mode="play"]) #tag { display: none; }
-#toast.calm svg { background: #6d7b85; }
+#toast.calm svg { background: #6d7b85; } #toast.hint svg { background: var(--accent); color: var(--ink); }
 
 /* Cards */
 .sheet { position: fixed; inset: 0; display: grid; place-items: center; padding: calc(16px + var(--safe-t)) 16px calc(16px + var(--safe-b)); background: linear-gradient(rgba(16,32,43,.15), rgba(16,32,43,.62)); z-index: 3; overflow: auto; }

@@ -73,7 +73,7 @@ function reset() {
   lifts = {}; liftAt = null; liftBad = null; world.helper.visible = false; world.helper.userData.rest(); world.helper.userData.look(null); for (const { userData: u } of world.gear.items) { u.worn = false; u.obj.visible = true; u.obj.position.copy(u.home); u.obj.scale.setScalar(1); } for (const k in world.gear.ticks) world.gear.ticks[k].visible = false; world.gear.items.forEach(m => { const u = m.userData; u.yaw ??= u.obj.rotation.y; u.obj.rotation.y = u.yaw; });
   gates = [{ id: 'gear', s: sAt('gear'), type: 'gear', look: world.gear.look }, { id: 'film', s: sAt('film'), type: 'film' }, ...site.picks.map(p => ({ id: p.id, s: sAt(p.id), type: 'pick', pick: world.picks[p.id] })), { id: 'desk', s: total - 0.02, type: 'end' }]; gate = null;
   results = {}; marks = {}; rec = []; recT = 0; playT = 0; reported = new Set(); boxesDone = 0; tweens = []; hands.visible = false;
-  for (const c of crossings) { Object.assign(c, { state: 'wait', stop: 0, near: false, done: false, min: 99 }); resetTruck(c.truck); }
+  for (const c of crossings) { Object.assign(c, { state: 'wait', stop: 0, seen: false, near: false, done: false, min: 99 }); resetTruck(c.truck); }
   Object.assign(behind, { state: 'wait', min: 99, seen: false, atShelf: false }); resetTruck(behind.truck);
   for (const p of Object.values(world.picks)) p.left = p.count || 1; for (const b of boxes) { homeBox(b); b.userData.takenAt = b.userData.placedAt = 1e9; }
   world.hazards.film.visible = true; world.openDoor.position.y = 3.05; world.dayLight.visible = true; world.dock.set(0, 'red'); world.dock.roofs(true); Object.assign(lorry, { on: true, go: false, v: 0 }); world.top.visible = true; cart.visible = true;
@@ -84,7 +84,7 @@ const ease = k => k * k * (3 - 2 * k);
 
 /* ---- interface ---- */
 let toastTimer, hintText = '';
-function toast(title, text = '', kind = '') { const el = $('#toast'); el.className = 'on ' + kind; icon(el.querySelector('use'), kind === 'bad' ? 'no' : 'ok'); el.querySelector('b').textContent = title; el.querySelector('span').textContent = text; clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('on'), 1700 + text.length * 42); }
+function toast(title, text = '', kind = '') { const el = $('#toast'); el.className = 'on ' + kind; icon(el.querySelector('use'), { bad: 'no', hint: 'look' }[kind] || 'ok'); el.querySelector('b').textContent = title; el.querySelector('span').textContent = text; clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('on'), 1700 + text.length * 42); }
 function hint(text, pic = '') { if (text + pic === hintText) return; hintText = text + pic; const el = $('#hint'); if (text) { el.querySelector('span').textContent = text; el.querySelector('svg').style.display = pic ? '' : 'none'; if (pic) icon(el.querySelector('use'), pic); } el.classList.toggle('on', !!text); }
 function scanner() {
   const g = gates.find(g => g.type !== 'film' && g.type !== 'gear' && !g.done), end = g?.type === 'end', want = g?.pick?.want, n = want ? g.pick.count : 0;
@@ -462,14 +462,20 @@ function arrive(g) {
   if (g.type === 'gear') { g.t0 = playT; const q = here(); look(yawTo(g.look.x - q.x, g.look.z - q.z), pitchTo(g.look)); }
   if (g.type === 'pick') { audio.scan(); g.t0 = playT; const q = here(), l = g.pick.look; look(yawTo(l.x - q.x, l.z - q.z), pitchTo(l)); if (!g.pick.want) for (const b of g.pick.boxes) b.userData.edge.visible = true; }
 }
+// Did you have the forklift in view while it was still coming? Once is enough, and it does not matter whether you also looked the other way.
+function comesIntoView(c, q) {
+  const b = c.truck, p = ptAt(c.cfg.at), left = (p.x - b.x) * b.dir.x + (p.z - b.z) * b.dir.z; if (left < 2 || left > 16) return false;   // already in front of you, or too far away
+  const half = Math.min(0.6, Math.atan(Math.tan(camera.fov * Math.PI / 360) * camera.aspect) + 0.1); return Math.abs(wrap(yawTo(b.x - q.x, b.z - q.z) - P.yaw)) < half && !behindRack(wp.set(b.x, 1.2, b.z));
+}
 function stepCrossing(c, q, nose, dt) {
   if (c.state === 'wait' && P.s >= c.atS - c.cfg.lead) { c.state = 'run'; c.truck.state = 'run'; c.truck.obj.visible = true; }
   if (c.state !== 'run' || c.done) return;
   const b = c.truck, front = c.cfg.reversing ? 1.35 : 2.1, rear = c.cfg.reversing ? 2.1 : 1.3;
   if (!c.near && Math.abs(P.v) < 0.12 && P.s > c.lineS - 2.6 && P.s < c.lineS + 0.55) c.stop += dt;
   if (!c.near && !P.frozen && b.state === 'run' && (inFront(b, q, -rear, front + 0.9, 1.05) || inFront(b, nose, -rear, front + 0.9, 0.7))) { nearMiss(c); return; }
+  if (!c.seen && b.state === 'run' && comesIntoView(c, q)) c.seen = true;
   const d = Math.hypot(q.x - b.x, q.z - b.z); if (!c.near && d < c.min) { c.min = d; marks[c.id] = rec.length; }
-  if (P.s > c.atS + 1.6) { c.done = true; P.min = c.atS + 1.6; results[c.id] = c.near ? 'no' : c.stop > 0.35 ? 'ok' : 'luck'; }
+  if (P.s > c.atS + 1.6) { c.done = true; P.min = c.atS + 1.6; results[c.id] = c.near ? 'no' : c.stop <= 0.35 ? 'luck' : c.seen ? 'ok' : 'look'; if (results[c.id] === 'look' && !site.scored.includes(c.id)) toast(t.seeT, t.seeX, 'hint'); }
 }
 const eye = new V3();
 function stepTruck(c, dt) {
