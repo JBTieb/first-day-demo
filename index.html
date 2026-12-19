@@ -7,6 +7,13 @@
 <meta name="robots" content="noindex">
 <script>if (location.protocol === 'http:' && location.hostname.endsWith('proefronde.nl')) location.replace(location.href.replace('http:', 'https:'));</script>
 <title>Je eerste dag · magazijndemo</title>
+<meta name="description" content="Loop zelf een ronde door het magazijn. Ongeveer 3 minuten, in acht talen, zonder app of account.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://proefronde.nl/demo/">
+<meta property="og:title" content="Speel je eerste dag in het magazijn">
+<meta property="og:description" content="Loop zelf een ronde en zie wat je miste. Ongeveer 3 minuten, in acht talen, zonder app of account.">
+<meta property="og:image" content="https://proefronde.nl/delen.jpg">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%2310202b'/><path d='M16 6l11 20H5z' fill='%23ffd21f'/><path d='M15 13h2v7h-2zM15 22h2v2h-2z' fill='%2310202b'/></svg>">
 <link rel="stylesheet" href="style.css">
 <script type="importmap">{ "imports": { "three": "./vendor/three/three.module.min.js", "three/addons/": "./vendor/three/addons/" } }</script>
@@ -30,6 +37,14 @@
   <symbol id="i-label" viewBox="0 0 48 48"><rect x="3" y="3" width="42" height="42" rx="4" fill="#fff" stroke="#c79d6c" stroke-width="4"/><path d="M24 9l4.600 9.800 10.800 1.300-8 7.300 2.200 10.600L24 32.700 14.400 38l2.200-10.600-8-7.300 10.800-1.300z" fill="#d7262b"/></symbol>
   <symbol id="i-load" viewBox="0 0 48 48"><path d="M3 20h24v4H3zM3 24h4v21H3zM20 24h4v21h-4z"/><path d="M8 5l20 4-2.500 11H8z"/><path d="M33 22l11 5-5 11-11-5z"/><path d="M36 4v10M42 8v9" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></symbol>
   <symbol id="i-lift" viewBox="0 0 48 48"><circle cx="19" cy="7" r="5"/><path d="M13 44h4l7-12-11-3 4-15 4 10 8 8" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/><path d="M28 30h16v14H28z"/></symbol>
+  <symbol id="i-gears" viewBox="0 0 48 48"><path fill-rule="evenodd" d="M15 4h6l1 4 4 2 4-2 4 5-3 3 1 4 4 2-1 6-4 1-2 4 2 4-5 3-3-2-5 1-2 4-6-1-1-5-3-2-5 1-2-6 4-3v-4l-4-3 3-5 4 1 4-3zm3 11a7 7 0 1 0 0 14 7 7 0 0 0 0-14z"/><path d="M38 30v8M38 42v3" stroke="currentColor" stroke-width="5" stroke-linecap="round"/></symbol>
+  <symbol id="i-glass" viewBox="0 0 48 48"><path fill-rule="evenodd" d="M6 4h36v40H6zM11 9v30h9l-5-11 8 5 2-13-9-4 10-1 3-6zM32 9l-3 9 8-3zM30 22l-2 9 9-6zM28 35l-3 4h12v-9z"/></symbol>
+  <symbol id="i-tractor" viewBox="0 0 48 48"><path d="M19 6h14v3l2 11h8v10h-9a11 11 0 0 0-21-3H6V17h11zM23 10l-2 8h9l-1-8z" fill-rule="evenodd"/><circle cx="23" cy="33" r="9" fill="none" stroke="currentColor" stroke-width="4"/><circle cx="40" cy="36" r="5" fill="none" stroke="currentColor" stroke-width="4"/></symbol>
+  <symbol id="i-tug" viewBox="0 0 48 48"><path d="M2 8h18v24H2zM24 8h0M22 20h4v-4h5l2 8h11v8H22z"/><circle cx="8" cy="37" r="4"/><circle cx="16" cy="37" r="4"/><circle cx="28" cy="37" r="4"/><circle cx="39" cy="37" r="4"/></symbol>
+  <symbol id="i-height" viewBox="0 0 48 48"><path d="M6 26h26v4H6z"/><path d="M9 30l20 13M29 30L9 43M8 26V13M8 14h12M8 20h10" fill="none" stroke="currentColor" stroke-width="3"/><circle cx="26" cy="7" r="4"/><path d="M22 12h8l2 14h-4l-2-6-2 6h-4z"/><path d="M41 14v20m-5-6l5 7 5-7" fill="none" stroke="currentColor" stroke-width="3.500"/></symbol>
+  <symbol id="i-bottle" viewBox="0 0 48 48"><path d="M19 3h10v7l5 7v25a3 3 0 0 1-3 3H17a3 3 0 0 1-3-3V17l5-7z"/><path d="M22 34h4v4h-4zM19.500 27c0-6 9-6 9 0 0 3-4.500 3-4.500 5" fill="none" stroke="var(--hole,#10202b)" stroke-width="3"/></symbol>
+  <symbol id="i-hoist" viewBox="0 0 48 48"><path d="M3 4h42v6H3z"/><path d="M24 10v9M24 18 11 28M24 18l13 10" fill="none" stroke="currentColor" stroke-width="3.500"/><path d="M8 27h32v16H8z"/></symbol>
+  <symbol id="i-hand" viewBox="0 0 48 48"><path d="M14 22V10a3 3 0 0 1 6 0v10h1V6a3 3 0 0 1 6 0v14h1V9a3 3 0 0 1 6 0v13h1v-7a3 3 0 0 1 6 0v15c0 9-5 15-13 15-7 0-10-3-13-8L8 27c-2-4 3-6 5-3z"/></symbol>
   <symbol id="i-ok" viewBox="0 0 48 48"><path d="M19 37 6 24l5-5 8 8 18-18 5 5z"/></symbol>
   <symbol id="i-no" viewBox="0 0 48 48"><path d="M12 7 24 19 36 7l5 5-12 12 12 12-5 5-12-12-12 12-5-5 12-12L7 12z"/></symbol>
   <symbol id="i-sound" viewBox="0 0 48 48"><path d="M6 18h8l12-10v32L14 30H6z"/><path class="waves" d="M32 16a11 11 0 0 1 0 16M37 10a19 19 0 0 1 0 28" fill="none" stroke="currentColor" stroke-width="3.500" stroke-linecap="round"/></symbol>
@@ -93,11 +108,11 @@
   // Runs before anything else is downloaded, so there is always something moving on a slow phone.
   (function () {
     var words = {
-      nl: ['Magazijn laden…', 'Nog even geduld. Op een oudere telefoon duurt dit wat langer.', 'Laden lukt niet. Kijk of je internet hebt.', 'Opnieuw proberen', 'Deze browser kan de demo niet openen. Probeer Chrome, Edge of Safari.'], en: ['Loading the warehouse…', 'Almost there. This takes a little longer on an older phone.', 'Loading failed. Check your internet connection.', 'Try again', 'This browser cannot open the demo. Try Chrome, Edge or Safari.'],
-      pl: ['Ładowanie magazynu…', 'Jeszcze chwila. Na starszym telefonie trwa to trochę dłużej.', 'Nie udało się załadować. Sprawdź połączenie z internetem.', 'Spróbuj ponownie', 'Ta przeglądarka nie może otworzyć demo. Użyj Chrome, Edge lub Safari.'], ro: ['Se încarcă depozitul…', 'Încă puțin. Pe un telefon mai vechi durează mai mult.', 'Încărcarea nu a reușit. Verifică conexiunea la internet.', 'Încearcă din nou', 'Acest browser nu poate deschide demoul. Încearcă Chrome, Edge sau Safari.'],
-      es: ['Cargando el almacén…', 'Un momento más. En un móvil antiguo tarda un poco más.', 'No se ha podido cargar. Comprueba tu conexión a internet.', 'Intentar de nuevo', 'Este navegador no puede abrir la demo. Prueba con Chrome, Edge o Safari.'],
-      tr: ['Depo yükleniyor…', 'Biraz daha bekle. Eski telefonlarda bu daha uzun sürer.', 'Yüklenemedi. İnternet bağlantını kontrol et.', 'Tekrar dene', 'Bu tarayıcı demoyu açamıyor. Chrome, Edge veya Safari dene.'], bg: ['Складът се зарежда…', 'Още малко. На по-стар телефон отнема повече време.', 'Зареждането не успя. Провери интернет връзката.', 'Опитай отново', 'Този браузър не може да отвори демото. Опитай с Chrome, Edge или Safari.'],
-      uk: ['Склад завантажується…', 'Ще трохи. На старішому телефоні це триває довше.', 'Не вдалося завантажити. Перевір інтернет.', 'Спробувати ще раз', 'Цей браузер не може відкрити демо. Спробуй Chrome, Edge або Safari.'] };
+      nl: ['Laden…', 'Nog even geduld. Op een oudere telefoon duurt dit wat langer.', 'Laden lukt niet. Kijk of je internet hebt.', 'Opnieuw proberen', 'Deze browser kan de demo niet openen. Probeer Chrome, Edge of Safari.'], en: ['Loading…', 'Almost there. This takes a little longer on an older phone.', 'Loading failed. Check your internet connection.', 'Try again', 'This browser cannot open the demo. Try Chrome, Edge or Safari.'],
+      pl: ['Ładowanie…', 'Jeszcze chwila. Na starszym telefonie trwa to trochę dłużej.', 'Nie udało się załadować. Sprawdź połączenie z internetem.', 'Spróbuj ponownie', 'Ta przeglądarka nie może otworzyć demo. Użyj Chrome, Edge lub Safari.'], ro: ['Se încarcă…', 'Încă puțin. Pe un telefon mai vechi durează mai mult.', 'Încărcarea nu a reușit. Verifică conexiunea la internet.', 'Încearcă din nou', 'Acest browser nu poate deschide demoul. Încearcă Chrome, Edge sau Safari.'],
+      es: ['Cargando…', 'Un momento más. En un móvil antiguo tarda un poco más.', 'No se ha podido cargar. Comprueba tu conexión a internet.', 'Intentar de nuevo', 'Este navegador no puede abrir la demo. Prueba con Chrome, Edge o Safari.'],
+      tr: ['Yükleniyor…', 'Biraz daha bekle. Eski telefonlarda bu daha uzun sürer.', 'Yüklenemedi. İnternet bağlantını kontrol et.', 'Tekrar dene', 'Bu tarayıcı demoyu açamıyor. Chrome, Edge veya Safari dene.'], bg: ['Зарежда се…', 'Още малко. На по-стар телефон отнема повече време.', 'Зареждането не успя. Провери интернет връзката.', 'Опитай отново', 'Този браузър не може да отвори демото. Опитай с Chrome, Edge или Safari.'],
+      uk: ['Завантаження…', 'Ще трохи. На старішому телефоні це триває довше.', 'Не вдалося завантажити. Перевір інтернет.', 'Спробувати ще раз', 'Цей браузер не може відкрити демо. Спробуй Chrome, Edge або Safari.'] };
     var l = ((/[?&]lang=([a-z]+)/i.exec(location.search) || [])[1] || navigator.language || 'nl').slice(0, 2).toLowerCase(); if (l === 'ua') l = 'uk'; if (!words[l]) l = 'nl';
     var box = document.getElementById('loader'), bar = box.querySelector('i'); document.documentElement.lang = l; box.querySelector('b').textContent = words[l][0];
     var late = setTimeout(function () { box.querySelector('span').textContent = words[l][1]; box.classList.add('slow'); }, 6000);

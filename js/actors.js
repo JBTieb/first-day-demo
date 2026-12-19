@@ -1,6 +1,6 @@
 // People and forklifts. Every actor faces -z when its rotation.y is 0.
 import * as THREE from 'three';
-import { Builder, std, clamp, twoBone } from './kit.js';
+import { Builder, std, rng, clamp, twoBone } from './kit.js';
 import * as T from './textures.js';
 
 let M;
@@ -10,7 +10,7 @@ function mats() {
     vest: std('#ffffff', { map: T.vest(), roughness: 0.7 }), navy: std('#22304a'), dark: std('#17191c', { roughness: 0.6 }), skin: std('#c99272', { roughness: 0.6 }), skin2: std('#7d5237', { roughness: 0.6 }),
     hair: std('#2b1d14'), eye: std('#f3f1ec', { roughness: 0.4 }), lip: std('#7c3f38'), boot: std('#101113'), helmet: std('#f4f6f7', { roughness: 0.35 }),
     paint: std('#0f8f96', { roughness: 0.32, metalness: 0.1 }), grey: std('#31363b', { roughness: 0.5, metalness: 0.3 }), steel: std('#8b9298', { roughness: 0.35, metalness: 0.8 }),
-    rubber: std('#141517', { roughness: 0.9 }), lampOn: new THREE.MeshBasicMaterial({ color: '#fff6dc' }), red: new THREE.MeshBasicMaterial({ color: '#e5202a' }), amber: new THREE.MeshBasicMaterial({ color: '#ffa31a' }),
+    polo: std('#2f8f52', { roughness: 0.85 }), collar: std('#f1f4ee', { roughness: 0.8 }), work: std('#3a4048', { roughness: 0.9 }), nitrile: std('#2f74c4', { roughness: 0.55 }), bare: std('#b9805f', { roughness: 0.6 }), rubber: std('#141517', { roughness: 0.9 }), lampOn: new THREE.MeshBasicMaterial({ color: '#fff6dc' }), red: new THREE.MeshBasicMaterial({ color: '#e5202a' }), amber: new THREE.MeshBasicMaterial({ color: '#ffa31a' }),
     wood: std('#ffffff', { map: T.wood() }), box0: std('#ffffff', { map: T.carton(0) }), box3: std('#ffffff', { map: T.carton(3), roughness: 0.32 }),
     shadow: new THREE.MeshBasicMaterial({ map: T.blob(), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3 }),
   };
@@ -27,20 +27,22 @@ export function shadowBlob(w, d) {
 //   grab(l, r, w)       hands to these two world points (w = 0 hanging .. 1 holding); bends back and knees as far as needed
 //   wave(t), rest()     what the other hand does when it holds nothing
 const ARM = [0.29, 0.31], LEG = [0.41, 0.415], KNEE = new THREE.Vector3(0, 0.02, -1);
-export function person({ dark = false, seated = false, helmet = false } = {}) {
-  const m = mats(), g = new THREE.Group(), skin = dark ? m.skin2 : m.skin, body = new Builder(), hip = seated ? 0 : 0.92;
-  body.rbox(m.vest, 0.42, 0.56, 0.25, 0.09, 0, 0.33, 0); body.rbox(m.navy, 0.36, 0.2, 0.23, 0.07, 0, 0.02, 0);
+//   grower: clothes of a greenhouse (company shirt with short sleeves, gloves) instead of a safety vest; cap: against the sun
+export function person({ dark = false, seated = false, helmet = false, grower = false, cap = false } = {}) {
+  const m = mats(), g = new THREE.Group(), skin = dark ? m.skin2 : m.skin, body = new Builder(), hip = seated ? 0 : 0.92, shirt = grower ? m.polo : m.navy, legsOf = grower ? m.work : m.navy;
+  body.rbox(grower ? m.polo : m.vest, 0.42, 0.56, 0.25, 0.09, 0, 0.33, 0); body.rbox(legsOf, 0.36, 0.2, 0.23, 0.07, 0, 0.02, 0); if (grower) { body.add(new THREE.TorusGeometry(0.068, 0.016, 8, 18), m.collar, 0, 0.6, 0, Math.PI / 2); body.box(m.collar, 0.028, 0.13, 0.008, 0, 0.5, -0.1255); body.box(m.collar, 0.07, 0.045, 0.006, -0.1, 0.45, -0.1255); }
   body.cyl(skin, 0.055, 0.06, 0.12, 0, 0.65, 0); const face = new Builder(); face.ball(skin, 0.115, 0, 0.11, -0.01); face.ball(skin, 0.02, 0, 0.1, -0.125, 8); for (const x of [-1, 1]) { face.ball(m.eye, 0.0165, x * 0.041, 0.128, -0.103, 10); face.ball(m.hair, 0.0105, x * 0.041, 0.128, -0.1165, 8); face.rbox(m.hair, 0.044, 0.009, 0.014, 0.004, x * 0.042, 0.16, -0.108); face.ball(skin, 0.026, x * 0.112, 0.108, 0.004, 8); } face.add(new THREE.TorusGeometry(0.034, 0.0042, 6, 12, 1.7), m.lip, 0, 0.087, -0.112, 0, 0, Math.PI + 0.72);
-  for (const x of [-1, 1]) body.ball(m.navy, 0.072, x * 0.235, 0.545, 0, 12);   // shoulders
+  for (const x of [-1, 1]) body.ball(shirt, 0.072, x * 0.235, 0.545, 0, 12);   // shoulders
   if (helmet) { face.add(new THREE.SphereGeometry(0.135, 16, 8, 0, 7, 0, Math.PI / 2), m.helmet, 0, 0.14, 0); face.cyl(m.helmet, 0.145, 0.15, 0.015, 0, 0.14, -0.02); }
   else face.add(new THREE.SphereGeometry(0.124, 14, 8, 0, 7, 0, Math.PI * 0.52), m.hair, 0, 0.12, 0.014, 0.28);
+  if (cap) { face.add(new THREE.SphereGeometry(0.131, 16, 8, 0, 7, 0, Math.PI * 0.45), m.polo, 0, 0.135, 0.004); face.rbox(m.polo, 0.15, 0.012, 0.12, 0.006, 0, 0.165, -0.155, 0.12); }
   const torso = body.build(); torso.position.y = hip; g.add(torso); const head = face.build(); head.position.y = 0.665; head.rotation.order = 'YXZ'; torso.add(head);
   const bone = (mat, r0, r1, len, extra) => { const b = new Builder(); b.cyl(mat, r0, r1, len, 0, -len / 2, 0, 0, 0, 0, 12); b.ball(mat, r0, 0, 0, 0, 12); b.ball(mat, r1, 0, -len, 0, 10); extra?.(b, len); const o = b.build(); g.add(o); return o; };
-  const arms = [-1, 1].map(x => ({ x, a: bone(m.navy, 0.062, 0.052, ARM[0]), b: bone(m.navy, 0.052, 0.042, ARM[1] - 0.06, (b, l) => b.rbox(m.dark, 0.075, 0.12, 0.06, 0.026, 0, -l - 0.05, 0)), at: new THREE.Vector3(), from: new THREE.Vector3(), joint: new THREE.Vector3(), end: new THREE.Vector3(), over: 0 })), legs = [];
+  const arms = [-1, 1].map(x => ({ x, a: bone(shirt, 0.062, 0.052, ARM[0]), b: bone(grower ? skin : m.navy, grower ? 0.046 : 0.052, grower ? 0.036 : 0.042, ARM[1] - 0.06, (b, l) => b.rbox(grower ? m.nitrile : m.dark, 0.075, 0.12, 0.06, 0.026, 0, -l - 0.05, 0)), at: new THREE.Vector3(), from: new THREE.Vector3(), joint: new THREE.Vector3(), end: new THREE.Vector3(), over: 0 })), legs = [];
   if (seated) {
-    const b = new Builder(); for (const x of [-1, 1]) { b.caps(m.navy, 0.085, 0.34, x * 0.11, -0.02, -0.22, Math.PI / 2); b.caps(m.navy, 0.07, 0.32, x * 0.11, -0.24, -0.46); b.rbox(m.boot, 0.11, 0.09, 0.25, 0.03, x * 0.11, -0.45, -0.52); } g.add(b.build());
+    const b = new Builder(); for (const x of [-1, 1]) { b.caps(legsOf, 0.085, 0.34, x * 0.11, -0.02, -0.22, Math.PI / 2); b.caps(legsOf, 0.07, 0.32, x * 0.11, -0.24, -0.46); b.rbox(m.boot, 0.11, 0.09, 0.25, 0.03, x * 0.11, -0.45, -0.52); } g.add(b.build());
   } else {
-    for (const x of [-1, 1]) { const f = new Builder(); f.rbox(m.boot, 0.11, 0.1, 0.27, 0.04, 0, -0.04, -0.05); const foot = f.build(); g.add(foot); legs.push({ x, a: bone(m.navy, 0.088, 0.066, LEG[0]), b: bone(m.navy, 0.066, 0.05, LEG[1]), foot }); }
+    for (const x of [-1, 1]) { const f = new Builder(); f.rbox(m.boot, 0.11, 0.1, 0.27, 0.04, 0, -0.04, -0.05); const foot = f.build(); g.add(foot); legs.push({ x, a: bone(legsOf, 0.088, 0.066, LEG[0]), b: bone(legsOf, 0.066, 0.05, LEG[1]), foot }); }
     g.add(shadowBlob(0.9, 0.8));
   }
   const p = { phase: 0, amp: 0, vx: 0, vz: 0, w: 0, l: new THREE.Vector3(), r: new THREE.Vector3(), waving: null, eyes: null, turn: 0, nod: 0, t: Math.abs(dark * 1.7) }, was = new THREE.Vector3(NaN), from = new THREE.Vector3(), to = new THREE.Vector3(), pole = new THREE.Vector3(), tl = new THREE.Vector3(), tr = new THREE.Vector3();
@@ -86,7 +88,21 @@ export function gear(id, hanger = false) {   // hanger: only the hanger, it stay
     if (id === 'vest') { const y = std('#d9f014', { roughness: 0.75, emissive: '#7d8c00', emissiveIntensity: 0.35 }), s = std('#e9edf0', { roughness: 0.3, metalness: 0.35 }); cut(y, all, 0.05); for (const h of [-0.48, -0.6]) b.box(s, 0.43, 0.05, 0.104, 0, h, 0); for (const x of [-0.125, 0.125]) b.box(s, 0.045, 0.34, 0.1, x, -0.29, 0); b.box(m.dark, 0.008, 0.47, 0.1, 0, -0.505, 0); }
     else { const c = std('#4a4f58', { roughness: 0.95 }); cut(c, all, 0.07); b.box(m.dark, 0.01, 0.56, 0.118, 0, -0.46, 0); b.add(new THREE.TorusGeometry(0.085, 0.035, 8, 16, Math.PI), c, 0, -0.14, -0.02, 0.5); for (const x of [-0.1, 0.1]) b.box(std('#3c4149'), 0.11, 0.14, 0.116, x, -0.62, 0); }
   }
+  if (id === 'shirt') {   // the green company shirt
+    if (hanger) { b.caps(m.steel, 0.006, 0.36, 0, -0.08, 0, 0, 0, Math.PI / 2); b.cyl(m.steel, 0.005, 0.005, 0.09, 0, -0.04, 0); return b.build(); }
+    const half = [[0, -0.15], [0.07, -0.075], [0.14, -0.085], [0.3, -0.25], [0.245, -0.335], [0.2, -0.28], [0.205, -0.74]]; cut(m.polo, [...half, ...half.slice(1).reverse().map(([x, y]) => [-x, y])], 0.05);
+    for (const s of [-1, 1]) b.rbox(m.collar, 0.1, 0.03, 0.1, 0.01, s * 0.05, -0.115, 0, 0, 0, s * -0.75); b.box(m.collar, 0.026, 0.16, 0.098, 0, -0.23, 0); b.box(m.collar, 0.075, 0.05, 0.098, -0.1, -0.29, 0);
+  }
+  if (id === 'gloves') {   // a pair on a clip
+    b.box(m.steel, 0.05, 0.03, 0.03, 0, -0.03, 0); for (const s of [-1, 1]) { const x = s * 0.055; b.rbox(m.nitrile, 0.072, 0.13, 0.03, 0.014, x, -0.11, s * 0.012, 0, 0, s * 0.1); b.rbox(m.nitrile, 0.084, 0.09, 0.034, 0.015, x + s * 0.012, -0.2, s * 0.012, 0, 0, s * 0.1); for (let i = 0; i < 4; i++) b.caps(m.nitrile, 0.0098, 0.062 - Math.abs(i - 1.4) * 0.01, x + s * 0.02 + (i - 1.5) * 0.0215, -0.275, s * 0.012, 0, 0, s * 0.1); b.caps(m.nitrile, 0.0105, 0.05, x - s * 0.04, -0.2, s * 0.012, 0, 0, s * -0.6); }
+  }
   if (id === 'phones') { const w = std('#e9e9ec', { roughness: 0.35 }); b.add(new THREE.TorusGeometry(0.085, 0.011, 8, 22, Math.PI), w, 0, -0.085, 0); for (const s of [-1, 1]) { b.cyl(w, 0.042, 0.042, 0.03, s * 0.085, -0.12, 0, 0, 0, Math.PI / 2, 18); b.cyl(m.dark, 0.038, 0.04, 0.022, s * 0.062, -0.12, 0, 0, 0, Math.PI / 2, 18); } }
+  if (id === 'muffs') { const y = std('#f2c200', { roughness: 0.4 }); b.add(new THREE.TorusGeometry(0.095, 0.013, 8, 24, Math.PI), m.dark, 0, -0.09, 0); b.add(new THREE.TorusGeometry(0.099, 0.011, 8, 20, 1.7), y, 0, -0.088, 0, 0, 0, 0.72); for (const s of [-1, 1]) { b.cyl(y, 0.052, 0.058, 0.04, s * 0.105, -0.135, 0, 0, 0, s * Math.PI / 2, 20); b.cyl(m.dark, 0.055, 0.05, 0.026, s * 0.073, -0.135, 0, 0, 0, Math.PI / 2, 20); } }
+  if (id === 'scarf' && !hanger) {   // folded over the hook, two loose ends
+    const r = std('#b5392f', { roughness: 0.95 }), l = std('#e9dfd0', { roughness: 0.95 });
+    b.add(new THREE.TorusGeometry(0.055, 0.036, 8, 14, Math.PI), r, 0, -0.045, 0);
+    for (const [x, len, tilt] of [[-0.07, 0.62, 0.05], [0.075, 0.5, -0.07]]) { b.rbox(r, 0.15, len, 0.04, 0.018, x + tilt * -0.3, -0.04 - len / 2, 0, 0, 0, tilt); for (const k of [0.3, 0.55, 0.8]) b.box(l, 0.153, 0.03, 0.043, x + tilt * (-0.3 + len * k * 0.4), -0.04 - len * k, 0, 0, 0, tilt); for (let i = 0; i < 6; i++) b.box(r, 0.011, 0.06, 0.012, x - 0.06 + i * 0.024 + tilt * 0.1, -0.06 - len, 0); }
+  }
   if (id === 'boots' || id === 'sneakers') for (const z of [-0.075, 0.075]) {
     const boot = id === 'boots', up = boot ? m.dark : std('#d24a3c', { roughness: 0.8 }), sole = boot ? std('#d39a2d', { roughness: 0.8 }) : std('#f2f2ee');
     b.rbox(sole, 0.3, 0.03, 0.108, 0.013, 0.01, 0.016, z); b.rbox(up, 0.25, 0.075, 0.1, 0.035, 0.0, 0.066, z); b.rbox(boot ? m.grey : sole, 0.09, 0.06, 0.104, 0.028, 0.108, 0.056, z);
@@ -110,13 +126,14 @@ export function cart() {
   g.userData = { slots: [[0, 0.225, -0.585], [0, 0.225, -0.965], [-0.158, 0.53, -0.565], [0, 0.53, -0.885], [0.158, 0.53, -0.565], [0, 0.225, -1.345], [0, 0.53, -1.28]] };
   return g;
 }
-function glove(b, x, y, z, thumb) { const m = mats(); b.rbox(m.dark, 0.085, 0.075, 0.1, 0.03, x, y, z); b.caps(m.dark, 0.016, 0.05, x + thumb * 0.05, y + 0.02, z - 0.01, 1.2); b.cyl(m.vestY ||= std('#d8e021', { roughness: 0.6 }), 0.05, 0.05, 0.03, x, y + 0.005, z + 0.062, Math.PI / 2); }
+function glove(b, x, y, z, thumb, mat) { const m = mats(); b.rbox(mat || m.dark, 0.085, 0.075, 0.1, 0.03, x, y, z); b.caps(mat || m.dark, 0.016, 0.05, x + thumb * 0.05, y + 0.02, z - 0.01, 1.2); if (mat) b.cyl(mat, 0.044, 0.047, 0.05, x, y + 0.005, z + 0.07, Math.PI / 2); else b.cyl(m.vestY ||= std('#d8e021', { roughness: 0.6 }), 0.05, 0.05, 0.03, x, y + 0.005, z + 0.062, Math.PI / 2); }
 // Your own two hands, shown while you lift a box. Origin = middle of the box, +z = towards you.
-export function hands() {
-  const m = mats(), g = new THREE.Group(), part = s => { const b = new Builder(); glove(b, 0, 0, 0, -s); const o = b.build({ cast: false, receive: false }); g.add(o); return o; }, tube = (r0, r1, len) => { const b = new Builder(); b.cyl(m.navy, r0, r1, len, 0, -len / 2, 0, 0, 0, 0, 16); b.ball(m.navy, r0, 0, 0, 0, 14); const o = b.build({ cast: false, receive: false }); g.add(o); return o; };
-  const L1 = 0.31, L2 = 0.33, sides = [-1, 1].map(s => ({ s, hand: part(s), a: tube(0.07, 0.058, L1), b: tube(0.058, 0.044, L2), from: new THREE.Vector3(), joint: new THREE.Vector3(), end: new THREE.Vector3(), over: 0 }));
+export function hands(grower = false) {   // grower: bare arms, and no gloves or company shirt until you put them on
+  const m = mats(), skin = m.bare, own = { hand: skin.clone(), sleeve: m.navy.clone() }, g = new THREE.Group(), part = s => { const b = new Builder(); glove(b, 0, 0, 0, -s, grower ? own.hand : null); const o = b.build({ cast: false, receive: false }); g.add(o); return o; }, tube = (r0, r1, len, mat = m.navy) => { const b = new Builder(); b.cyl(mat, r0, r1, len, 0, -len / 2, 0, 0, 0, 0, 16); b.ball(mat, r0, 0, 0, 0, 14); const o = b.build({ cast: false, receive: false }); g.add(o); return o; };
+  const L1 = 0.31, L2 = 0.33, sides = [-1, 1].map(s => ({ s, hand: part(s), a: tube(0.07, 0.058, L1, grower ? own.sleeve : m.navy), b: grower ? tube(0.05, 0.038, L2, skin) : tube(0.058, 0.044, L2), from: new THREE.Vector3(), joint: new THREE.Vector3(), end: new THREE.Vector3(), over: 0 }));
   const z = new THREE.Vector3(0, 0, 1), to = new THREE.Vector3(), pole = new THREE.Vector3(), dir = new THREE.Vector3(); g.visible = false; g.traverse(o => { o.frustumCulled = false; });
   g.userData = {
+    dress(gloves, shirt) { own.hand.color.copy((gloves ? m.nitrile : skin).color); own.sleeve.color.copy((shirt ? m.polo : m.navy).color); },
     // both hands to world points l and r; k = 0 just below your view .. 1 there
     pose(eye, yaw, l, r, k, bend = 0) {
       const c = Math.cos(yaw), n = Math.sin(yaw), low = 0.31 * Math.cos(bend), back = 0.05 + 0.31 * Math.sin(bend);
@@ -137,6 +154,9 @@ export function palletGeo(b, mat, x, y, z, w = 1.2, d = 0.8, ry = 0) {
   for (const v of [-d / 2 + 0.06, 0, d / 2 - 0.06]) { at(0, 0.011, v, w, 0.022, 0.1); for (const u of [-w / 2 + 0.07, 0, w / 2 - 0.07]) at(u, 0.072, v, 0.14, 0.1, 0.1); }
 }
 
+export function heapGeo(b, mat, x, y, z, w, d, n, size, seed = 1, seg = 8) {   // a heap of tomatoes, potatoes, bulbs
+  const r = rng(seed); for (let i = 0; i < n; i++) { const u = (r() - 0.5) * (w - size), v = (r() - 0.5) * (d - size), k = size * (0.42 + r() * 0.14), g = new THREE.SphereGeometry(k, seg, seg - 2); g.scale(1, 1.12, 1); b.add(g, mat, x + u, y + (0.5 - Math.max(Math.abs(u) / w, Math.abs(v) / d)) * size * 1.5, z + v, r() * 2, r() * 3, 0); }
+}
 export function forklift({ load = true, blue = false } = {}) {
   const m = mats(), g = new THREE.Group(), b = new Builder();
   // chassis, counterweight, seat and steering wheel

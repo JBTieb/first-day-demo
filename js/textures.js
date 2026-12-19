@@ -2,8 +2,8 @@
 import * as THREE from 'three';
 import { rng } from './kit.js';
 
-function canvas(w, h, draw) { const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'), w, h); return c; }
-function tex(c, repeat) {
+export function canvas(w, h, draw) { const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'), w, h); return c; }
+export function tex(c, repeat) {
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
   if (repeat) { t.wrapS = t.wrapT = THREE.RepeatWrapping; }
   return t;
@@ -134,8 +134,31 @@ export function gearSign(ids) {   // blue 'you must wear this' signs, one under 
     g.save(); g.translate(0, i * 256); g.fillStyle = '#f4f6f7'; g.fillRect(0, 0, w, 256); g.fillStyle = '#0b5fb0'; g.beginPath(); g.arc(128, 128, 112, 0, 7); g.fill(); g.fillStyle = '#fff'; g.strokeStyle = '#0b5fb0'; g.lineWidth = 9;
     if (id === 'vest') { g.beginPath(); for (const [x, y] of [[92, 54], [108, 54], [128, 92], [148, 54], [164, 54], [184, 70], [178, 108], [182, 202], [74, 202], [78, 108], [72, 70]]) g.lineTo(x, y); g.fill(); for (const y of [140, 170]) { g.beginPath(); g.moveTo(70, y); g.lineTo(186, y); g.stroke(); } g.beginPath(); g.moveTo(128, 92); g.lineTo(128, 204); g.lineWidth = 5; g.stroke(); }
     if (id === 'boots') { const b = (x, y) => { g.beginPath(); g.moveTo(x, y); g.lineTo(x + 44, y); g.lineTo(x + 46, y + 52); g.quadraticCurveTo(x + 92, y + 58, x + 96, y + 84); g.lineTo(x + 96, y + 92); g.lineTo(x - 2, y + 92); g.closePath(); g.fill(); g.stroke(); }; g.lineWidth = 6; b(64, 58); b(88, 100); }
+    if (id === 'shirt') { g.beginPath(); for (const [x, y] of [[100, 60], [128, 76], [156, 60], [200, 92], [180, 126], [166, 116], [166, 200], [90, 200], [90, 116], [76, 126], [56, 92]]) g.lineTo(x, y); g.fill(); g.lineWidth = 7; g.beginPath(); g.moveTo(112, 66); g.lineTo(128, 96); g.lineTo(144, 66); g.moveTo(128, 96); g.lineTo(128, 130); g.stroke(); }
+    if (id === 'gloves') for (const s of [-1, 1]) { g.save(); g.translate(128 + s * 40, 132); g.scale(s, 1); g.rotate(0.08); g.beginPath(); g.roundRect(-25, -16, 50, 48, 10); g.fill(); g.fillRect(-20, 38, 40, 32); for (let i = 0; i < 4; i++) { g.beginPath(); g.roundRect(-25 + i * 13, -62 + Math.abs(i - 1.6) * 7, 10.5, 60, 5); g.fill(); } g.lineWidth = 13; g.lineCap = 'round'; g.strokeStyle = '#fff'; g.beginPath(); g.moveTo(-22, 20); g.lineTo(-38, -8); g.stroke(); g.restore(); }
+    if (id === 'muffs') { g.beginPath(); g.ellipse(128, 138, 40, 52, 0, 0, 7); g.fill(); g.strokeStyle = '#fff'; g.lineWidth = 13; g.beginPath(); g.arc(128, 122, 60, Math.PI, 0); g.stroke(); for (const s of [-1, 1]) { g.fillStyle = '#fff'; g.strokeStyle = '#0b5fb0'; g.lineWidth = 6; g.beginPath(); g.ellipse(128 + s * 58, 136, 19, 34, 0, 0, 7); g.fill(); g.stroke(); } }
     g.restore();
   })));
+}
+export function belt() {   // a rubber belt with ribs, moves by shifting the texture
+  return tex(canvas(128, 128, (g, w, h) => { g.fillStyle = '#20343c'; g.fillRect(0, 0, w, h); for (const x of [0, 64]) { g.fillStyle = '#3b5660'; g.fillRect(x, 0, 9, h); g.fillStyle = '#132127'; g.fillRect(x + 9, 0, 5, h); } const r = rng(4); for (let i = 0; i < 300; i++) { g.fillStyle = 'rgba(200,215,215,.07)'; g.fillRect(r() * w, r() * h, 3, 2); } }), true);
+}
+export function danger(kind) {   // yellow warning triangles; 'acid' = the red diamond on cleaning agents
+  return tex(canvas(256, 256, (g) => {
+    g.lineJoin = 'round'; if (kind === 'acid') { g.translate(128, 128); g.rotate(Math.PI / 4); g.fillStyle = '#fff'; g.strokeStyle = '#d7262b'; g.lineWidth = 16; g.fillRect(-76, -76, 152, 152); g.strokeRect(-76, -76, 152, 152); g.rotate(-Math.PI / 4); g.fillStyle = '#14181b'; g.fillRect(-58, 34, 116, 12); for (const s of [-1, 1]) { g.save(); g.translate(s * 30, -26); g.rotate(s * 0.6); g.fillRect(-9, -34, 18, 44); g.restore(); g.beginPath(); g.arc(s * 24, 18, 7, 0, 7); g.fill(); } g.beginPath(); g.ellipse(-28, 33, 16, 6, 0, 0, 7); g.fill(); return; }
+    g.fillStyle = '#ffd21f'; g.strokeStyle = '#14181b'; g.lineWidth = 16; g.beginPath(); g.moveTo(128, 18); g.lineTo(242, 224); g.lineTo(14, 224); g.closePath(); g.fill(); g.stroke(); g.fillStyle = '#14181b';
+    if (kind === 'hoist') { g.lineWidth = 8; g.beginPath(); g.moveTo(128, 64); g.lineTo(128, 96); g.lineTo(98, 124); g.moveTo(128, 96); g.lineTo(158, 124); g.stroke(); g.fillRect(84, 124, 88, 38); g.beginPath(); g.ellipse(128, 198, 44, 9, 0, 0, 7); g.fill(); }
+    if (kind === 'hand') { g.beginPath(); g.arc(160, 150, 36, 0, 7); g.fill(); g.beginPath(); g.arc(98, 176, 28, 0, 7); g.fill(); g.lineWidth = 14; g.lineCap = 'round'; g.beginPath(); g.moveTo(82, 118); g.lineTo(128, 146); g.moveTo(92, 102); g.lineTo(134, 128); g.stroke(); }
+  }));
+}
+export function bottleWater() { return tex(canvas(128, 64, (g, w, h) => { g.fillStyle = '#e9f3f8'; g.fillRect(0, 0, w, h); g.fillStyle = '#2b7fc0'; g.fillRect(0, 8, w, 48); g.fillStyle = '#fff'; g.font = `bold 34px ${FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('AQUA', w / 2, 33); })); }
+export function kiloLabel(kg, heavy) { return tex(canvas(256, 128, (g, w, h) => { g.fillStyle = heavy ? '#ffcf1a' : '#f7f7f3'; g.fillRect(0, 0, w, h); g.strokeStyle = '#14181b'; g.lineWidth = 8; g.strokeRect(5, 5, w - 10, h - 10); g.fillStyle = '#14181b'; g.font = '800 86px system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(kg + ' kg', w / 2, 68); })); }
+export function feedBag(kg) {   // print on a bag of plant food
+  return tex(canvas(256, 384, (g, w, h) => {
+    g.fillStyle = '#f5f5ef'; g.fillRect(0, 0, w, h); g.fillStyle = '#2f8f52'; g.fillRect(0, 0, w, 92); g.fillRect(0, h - 30, w, 30); g.fillStyle = '#fff'; g.font = '800 76px system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('NPK', w / 2, 50);
+    g.strokeStyle = '#2f8f52'; g.fillStyle = '#2f8f52'; g.lineWidth = 9; g.lineCap = 'round'; g.beginPath(); g.moveTo(128, 206); g.lineTo(128, 140); g.stroke(); for (const s of [-1, 1]) { g.beginPath(); g.moveTo(128, 172); g.quadraticCurveTo(128 + s * 14, 122, 128 + s * 62, 118); g.quadraticCurveTo(128 + s * 58, 170, 128, 172); g.fill(); }
+    g.fillStyle = '#ffcf1a'; g.fillRect(22, 226, 212, 106); g.strokeStyle = '#14181b'; g.lineWidth = 7; g.strokeRect(26, 230, 204, 98); g.fillStyle = '#14181b'; g.font = '800 78px system-ui, sans-serif'; g.fillText(kg + ' kg', w / 2, 282);
+  }));
 }
 export function vest() {
   return tex(canvas(128, 128, (g) => { g.fillStyle = '#e8f01c'; g.fillRect(0, 0, 128, 128); g.fillStyle = '#e4e8ea'; g.fillRect(0, 70, 128, 16); g.fillRect(0, 34, 128, 14); g.fillStyle = 'rgba(0,0,0,.12)'; g.fillRect(0, 68, 128, 2); g.fillRect(0, 86, 128, 2); }));

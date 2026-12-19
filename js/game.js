@@ -4,7 +4,10 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { clamp, lerp, wrap, yawTo } from './kit.js';
 import { LANGS, TEXT } from './i18n.js';
+import { SPOTS } from './spots.js';
 import { buildWorld } from './world.js';
+import { buildGreenhouse } from './greenhouse.js';
+import { tractor, tug, plantHoist } from './garden.js';
 import { forklift, hands as makeHands, NOSE } from './actors.js';
 import { Audio } from './audio.js';
 import { Replay } from './replay.js';
@@ -26,14 +29,15 @@ let ratio = Math.min(devicePixelRatio || 1, 1.75); renderer.setPixelRatio(ratio)
 renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.0;
 renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap; renderer.shadowMap.autoUpdate = false;
 const scene = new THREE.Scene(); scene.background = new THREE.Color('#cdd6da'); scene.fog = new THREE.Fog('#cdd6da', 26, 78);
+const L = site.light; if (L) { scene.background.set(L.sky); scene.fog = new THREE.Fog(...L.fog); }   // outside: real daylight
 const pm = new THREE.PMREMGenerator(renderer); scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture; scene.environmentIntensity = 0.5;
-scene.add(new THREE.HemisphereLight('#f2f8ff', '#8d8577', 1.25));
-const sun = new THREE.DirectionalLight('#fff7ea', 1.9); sun.position.set(site.size.x / 2 + 7, 30, site.size.z / 2 + 5); sun.target.position.set(site.size.x / 2, 0, site.size.z / 2);
-Object.assign(sun.shadow.camera, { left: -27, right: 27, top: 23, bottom: -23, near: 4, far: 48 }); sun.shadow.mapSize.set(2048, 2048); sun.shadow.normalBias = 0.03; sun.shadow.bias = -0.0004; sun.castShadow = true; scene.add(sun, sun.target);
+scene.add(L ? new THREE.HemisphereLight(L.above, L.below, L.fill) : new THREE.HemisphereLight('#f2f8ff', '#8d8577', 1.25));
+const sun = new THREE.DirectionalLight(L?.sun || '#fff7ea', L?.power || 1.9), from = L?.from || [7, 30, 5]; sun.position.set(site.size.x / 2 + from[0], from[1], site.size.z / 2 + from[2]); sun.target.position.set(site.size.x / 2, 0, site.size.z / 2);
+Object.assign(sun.shadow.camera, { left: -27, right: 27, top: 23, bottom: -23, near: 4, far: L ? 62 : 48 }); sun.shadow.mapSize.set(2048, 2048); sun.shadow.normalBias = 0.03; sun.shadow.bias = -0.0004; sun.castShadow = true; scene.add(sun, sun.target);
 const camera = new THREE.PerspectiveCamera(70, 1, 0.08, 120); camera.rotation.order = 'YXZ';
 
 await loading(0.85, 6);
-const world = buildWorld(scene, site), audio = new Audio(), hands = makeHands(), cart = world.cart; scene.add(hands);
+const world = site.place === 'greenhouse' ? buildGreenhouse(scene, site) : buildWorld(scene, site), audio = new Audio(!!L?.birds), hands = makeHands(site.place === 'greenhouse'), cart = world.cart; scene.add(hands);
 const boxes = Object.values(world.picks).flatMap(p => p.boxes); for (const b of boxes) b.userData.home = { p: b.position.clone(), y: b.rotation.y };
 
 /* ---- the path ---- */
@@ -44,26 +48,30 @@ function raw(s) { s = clamp(s, 0, total); const i = seg(s), a = pts[i - 1], b = 
 function at(s) { let x = 0, z = 0; for (let k = -2; k <= 2; k++) { const p = raw(s + k * 0.22); x += p.x / 5; z += p.z / 5; } return { x, z }; }   // rounded corners
 function heading(s) { const a = raw(s - 0.25), b = raw(s + 0.85); return yawTo(b.x - a.x, b.z - a.z); }
 // how far you may step aside here; a narrow spot ahead already counts for the cart
-function freeAt(s) { let l = 9, r = 9; for (const k of [0, NOSE]) { const f = pts[seg(Math.min(total, s + k))].free || FREE; l = Math.min(l, f[0]); r = Math.min(r, f[1]); } return [l, r]; }
+function freeAt(s) { let l = 9, r = 9; for (const k of [0, NOSE]) { const f = pts[seg(Math.min(total, s + k))].free || FREE; l = Math.min(l, f[0]); r = Math.min(r, f[1]); } if (detour && s + NOSE > detour[0] && s < detour[1]) return [0.95, -0.55]; return [l, r]; }
+let detour = null;   // from, to: a spot that was closed off, you walk around it
 const beside = (p, h, o) => ({ x: p.x + Math.cos(h) * o, z: p.z - Math.sin(h) * o }), ahead = (p, h, d) => ({ x: p.x - Math.sin(h) * d, z: p.z - Math.cos(h) * d });
 
 /* ---- forklifts ---- */
 const trucks = [];
 function makeTruck(cfg, conflict) {
   const [a, b] = cfg.route, len = Math.hypot(b[0] - a[0], b[1] - a[1]), dir = { x: (b[0] - a[0]) / len, z: (b[1] - a[1]) / len };
-  const obj = forklift({ load: cfg.load !== false, blue: !!cfg.blue }); obj.traverse(o => { o.castShadow = false; }); scene.add(obj);
-  const t = { id: trucks.length, cfg, obj, dir, state: 'wait', speed: 0, len, x: a[0], z: a[1], yaw: cfg.reversing ? yawTo(-dir.x, -dir.z) : yawTo(dir.x, dir.z), d: 0 };
+  const obj = cfg.kind ? { hoist: plantHoist, tractor, tug }[cfg.kind]() : forklift({ load: cfg.load ?? true, blue: !!cfg.blue }); obj.traverse(o => { o.castShadow = false; }); scene.add(obj);
+  const t = { id: trucks.length, cfg, obj, hoist: cfg.kind === 'hoist', front: obj.userData.front ?? 2.1, rear: obj.userData.rear ?? 1.3, dir, state: 'wait', speed: 0, len, x: a[0], z: a[1], yaw: cfg.reversing ? yawTo(-dir.x, -dir.z) : yawTo(dir.x, dir.z), d: 0 };
   t.d0 = conflict ? (conflict.x - a[0]) * dir.x + (conflict.z - a[1]) * dir.z - cfg.lead / WALK * cfg.speed : 0;   // both arrive at the same moment if the walker does not stop
   trucks.push(t); return t;
 }
 function resetTruck(t) { t.d = t.d0; t.state = 'wait'; t.speed = 0; t.hold = false; placeTruck(t); t.obj.visible = !!t.cfg.parked; t.obj.userData.driver.rest(); }
 function placeTruck(t) { const a = t.cfg.route[0]; t.x = a[0] + t.dir.x * t.d; t.z = a[1] + t.dir.z * t.d; t.obj.position.set(t.x, 0, t.z); t.obj.rotation.y = t.yaw; }
 const crossings = site.crossings.map(cfg => ({ cfg, id: cfg.id, lineS: sAt(cfg.line), atS: sAt(cfg.at), truck: makeTruck(cfg, ptAt(cfg.at)) }));
-const behind = { cfg: site.passBehind, atS: sAt(site.passBehind.at), truck: makeTruck({ ...site.passBehind, load: false }) };
+const PB = site.passBehind || { at: '-', speed: 1, route: [[0, -60], [1, -60]] };   // the forklift that passes behind you while you are busy; not every site has one
+const behind = { cfg: PB, truck: makeTruck({ ...PB, load: false }) };
 
 /* ---- state ---- */
 const known = l => { l = (l || '').slice(0, 2).toLowerCase(); if (l === 'ua') l = 'uk'; return site.languages.includes(l) ? l : ''; };
-let lang = known(params.get('lang')) || known(navigator.language) || known('nl') || site.languages[0], t = TEXT[lang];
+let lang = known(params.get('lang')) || known(navigator.language) || known('nl') || site.languages[0], t;
+const textOf = l => ({ ...TEXT[l], ...site.texts?.[l] });   // a site may replace texts, for example crates instead of boxes
+t = textOf(lang);
 let mode = 'menu', P, gates, gate, results, marks, rec, recT, playT, reported, boxesDone, tweens = [], usedWalk = false;
 const boxesTotal = boxes.filter(b => !b.userData.shape).length + site.picks.reduce((n, p) => n + (p.count || 0), 0);
 
@@ -76,7 +84,7 @@ function reset() {
   for (const c of crossings) { Object.assign(c, { state: 'wait', stop: 0, seen: false, near: false, done: false, min: 99 }); resetTruck(c.truck); }
   Object.assign(behind, { state: 'wait', min: 99, seen: false, atShelf: false }); resetTruck(behind.truck);
   for (const p of Object.values(world.picks)) p.left = p.count || 1; for (const b of boxes) { homeBox(b); b.userData.takenAt = b.userData.placedAt = 1e9; }
-  world.hazards.film.visible = true; world.openDoor.position.y = 3.05; world.dayLight.visible = true; world.dock.set(0, 'red'); world.dock.roofs(true); Object.assign(lorry, { on: true, go: false, v: 0 }); world.top.visible = true; cart.visible = true;
+  world.hazards.film.visible = true; world.reset?.(); detour = null; dress(); world.openDoor.position.y = 3.05; world.dayLight.visible = true; world.dock.set(0, 'red'); world.dock.roofs(true); Object.assign(lorry, { on: true, go: false, v: 0 }); world.top.visible = true; cart.visible = true;
   for (const d of dots) d.state = ''; renderer.shadowMap.needsUpdate = true; scanner(); warned = warnDir = ''; buzzed.clear(); $('#alert').className = $('#edge').className = ''; $('#alert').dataset.w = '';
 }
 const tween = (dur, fn, end) => { tweens.push({ t: 0, dur, fn, end }); }, later = (sec, fn) => tween(sec, () => {}, fn);   // game time, not clock time
@@ -93,7 +101,7 @@ function scanner() {
 }
 const TD = k => t[k + (pc ? 'D' : 'T')];
 function texts() {
-  t = TEXT[lang]; document.documentElement.lang = lang; document.title = t.title; document.body.classList.toggle('pc', pc); $('#siteName').textContent = site.name; $('#mTitle').textContent = t.title; $('#mIntro').textContent = t.intro; $('#mStart').textContent = t.start; $('#mMeta').textContent = `${t.minutes} · ${t.sound}`; $('#mDemo').textContent = t.tailor; $('#mDemo').hidden = !site.demo;
+  t = textOf(lang); document.documentElement.lang = lang; document.title = t.title; document.body.classList.toggle('pc', pc); $('#siteName').textContent = site.name; $('#mTitle').textContent = t.title; $('#mIntro').textContent = t.intro; $('#mStart').textContent = t.start; $('#mMeta').textContent = `${t.minutes} · ${t.sound}`; $('#mDemo').textContent = t.tailor; $('#mDemo').hidden = !site.demo;
   $('#whoT').textContent = t.who; $('#whoIn').placeholder = t.optional; $('#whoStay').textContent = t.stays;
   for (const k of ['Walk', 'Look', 'Grab', 'Report']) { $(`#h${k} b`).textContent = t['how' + k]; $(`#h${k} small`).textContent = TD('how' + k); } $('#hReport2').textContent = t.howReport2;
   $('#hOk').textContent = t.ok; $('#chip span').textContent = t.unsafe; $('#walk span').textContent = t.hold; $('#pTitle').textContent = t.paused; $('#pOk').textContent = t.resume;
@@ -148,11 +156,11 @@ const dots = world.proxies.map(m => { const el = document.createElement('i'); el
 const ray = new THREE.Raycaster(), v2 = new THREE.Vector2(), box3 = new THREE.Box3(), v3 = new THREE.Vector3(), to = new THREE.Vector3();
 function behindRack(p, margin = 0.6) {   // is a rack in between?
   to.copy(p).sub(camera.position); const far = to.length(); ray.ray.set(camera.position, to.normalize());
-  return world.aabbs.some(b => { box3.min.set(b.x0 + 0.1, 0, b.z0 + 0.1); box3.max.set(b.x1 - 0.1, 7, b.z1 - 0.1); const q = ray.ray.intersectBox(box3, v3); return q && q.distanceTo(camera.position) < far - margin; });
+  return world.aabbs.some(b => { box3.min.set(b.x0 + 0.1, 0, b.z0 + 0.1); box3.max.set(b.x1 - 0.1, b.h ?? 7, b.z1 - 0.1); const q = ray.ray.intersectBox(box3, v3); return q && q.distanceTo(camera.position) < far - margin; });
 }
 function placeDots() {
   for (const d of dots) {
-    const far = d.at.distanceTo(camera.position); let on = mode === 'play' && !P.frozen && far < (d.id === 'film' ? 6 : 7) && !(d.id === 'film' && !world.hazards.film.visible);
+    const far = d.at.distanceTo(camera.position); let on = mode === 'play' && !P.frozen && far < (d.id === 'film' ? 6 : SPOTS[d.id]?.far || 7) && !(d.id === 'film' && !world.hazards.film.visible);
     if (on) { v3.copy(d.at).project(camera); on = v3.z < 1 && Math.abs(v3.x) < 0.97 && Math.abs(v3.y) < 0.95; d.x = (v3.x + 1) / 2 * innerWidth; d.y = (1 - v3.y) / 2 * innerHeight; if (on) on = !behindRack(d.at); }
     d.on = on; if (on) d.el.style.transform = `translate(${d.x.toFixed(1)}px,${d.y.toFixed(1)}px)`; if (on !== d.shown) { d.shown = on; d.el.classList.toggle('on', on); }
     if (d.el.dataset.s !== d.state) d.el.dataset.s = d.state;
@@ -162,7 +170,7 @@ function aim(x, y, reach) {
   const free = dots.filter(d => d.on && !d.state).map(d => ({ d, r: Math.hypot(d.x - x, d.y - y) })).sort((a, b) => a.r - b.r)[0]; if (free && free.r < reach) return { dot: free.d };
   v2.set(x / innerWidth * 2 - 1, 1 - y / innerHeight * 2); ray.setFromCamera(v2, camera);
   const list = gate?.type === 'pick' ? gate.pick.boxes.filter(b => !b.userData.taken) : gate?.type === 'gear' ? world.gear.items.filter(m => !m.userData.worn) : [], hits = ray.intersectObjects([...list, ...dots.filter(d => !d.state && d.id !== 'film' || (d.id === 'film' && !d.state && world.hazards.film.visible)).map(d => d.m)], false);
-  for (const h of hits) { if (h.distance > 11) continue; const id = h.object.userData.hazard; if (!id) return { box: h.object }; const d = dots.find(d => d.id === id); if (!behindRack(h.point, 0.9)) return { dot: d }; }
+  for (const h of hits) { if (h.distance > 12) continue; if (!h.object.userData.hazard) return { box: h.object }; const d = dots.find(d => d.m === h.object); if (!behindRack(h.point, 0.9)) return { dot: d }; }
   return {};
 }
 function act(x, y) { if (mode !== 'play' || P.frozen) return; const a = aim(x, y, pc ? 30 : 44); if (a.box) takeBox(a.box); else if (a.dot) report(a.dot.id); }
@@ -171,23 +179,25 @@ function showAim() {   // the name of what you point at (computer) or what is ne
   let a = {}; if (mode === 'play' && !P.frozen) { if (pc) a = aim(locked ? innerWidth / 2 : cursor.x, locked ? innerHeight / 2 : cursor.y, 30); else { const d = dots.filter(d => d.on && !d.state).map(d => ({ d, r: Math.hypot(d.x - innerWidth / 2, d.y - innerHeight * 0.47) })).sort((p, q) => p.r - q.r)[0]; if (d && d.r < innerWidth * 0.36) a = { dot: d.d }; } }
   for (const d of dots) d.el.classList.toggle('aim', d === a.dot); const tag = $('#tag');
   if (gate?.pick?.want) for (const b of gate.pick.boxes) b.userData.edge.visible = b === a.box;
-  const name = a.dot ? t['i' + a.dot.m.userData.key] : a.box && pc ? (a.box.userData.item ? t['g' + gearName(a.box.userData.item)] : t.iBox) : '', act = a.dot ? t.toReport : a.box?.userData.item ? t.toWear : t.toGrab;
+  const name = a.dot ? t['i' + a.dot.m.userData.key] : a.box && pc ? (a.box.userData.item ? t['g' + gearName(a.box.userData.item)] : a.box.userData.bag ? t.iBag : t.iBox) : '', act = a.dot ? t[SPOTS[a.dot.id]?.act] || t.toReport : a.box?.userData.item ? t.toWear : t.toGrab;
   if (gate?.type === 'gear' && !P.frozen) for (const m of world.gear.items) { const u = m.userData; if (!u.worn) u.obj.position.x += (u.home.x + (m === a.box ? 0.07 : 0) - u.obj.position.x) * 0.25; } document.body.classList.toggle('aiming', !!name);
   if (name) { const label = name + '|' + act; if (label !== tagged) { tagged = label; tag.querySelector('b').textContent = name; tag.querySelector('span').textContent = act; } let x, y; if (a.dot?.on) { x = a.dot.x; y = a.dot.y; } else { x = locked || !pc ? innerWidth / 2 : cursor.x; y = locked || !pc ? innerHeight / 2 : cursor.y; } tag.style.transform = `translate(${clamp(x, 90, innerWidth - 90).toFixed(0)}px,${(y + 24).toFixed(0)}px)`; }
   tag.classList.toggle('on', !!name);
 }
 function report(id) {
-  const d = dots.find(d => d.id === id); if (d.state) return; reported.add(id); d.state = d.m.userData.fine ? 'fine' : 'sent';
+  const d = dots.find(d => d.id === id); if (d.state) return; reported.add(id); for (const q of dots) if (q.id === id) q.state = q.m.userData.fine ? 'fine' : 'sent';
   if (d.m.userData.fine) { audio.tick(); toast(t['i' + d.m.userData.key], t.fine, 'calm'); return; }
   marks[id] = rec.length; audio.good();
-  if (id === 'film') { toast(t.reported, t.filmDone); world.hazards.film.visible = false; gates.find(g => g.id === 'film').done = true; if (gate?.id === 'film') finishGate(); return; }
-  results[id] = 'ok'; toast(t.reported, { rack: t.rRack, load: t.rLoad, exit: t.rExit, dock: t.rDock }[id]); if (id === 'dock') later(0.7, () => { audio.lock(); lorry.on = false; world.dock.set(0, 'green'); });
+  if (id === 'film') { toast(t.reported, t.filmDone); world.hazards.film.visible = false; if (world.hazards.filmAfter) world.hazards.filmAfter.visible = true; gates.find(g => g.id === 'film').done = true; if (gate?.id === 'film') finishGate(); return; }
+  results[id] = 'ok'; toast(t[SPOTS[id].said] || t.reported, t['r' + SPOTS[id].key]); if (id === 'jam') { audio.lock(); world.jam.set(false); } if (id === 'guard') later(0.5, () => { audio.lock(); world.fix(id); }); if (id === 'height') later(0.8, () => { audio.lock(); world.fix(id); }); if (id === 'glass' && Math.abs(P.s + 0.5 - sAt(id)) > 2.1) { world.fix(id); if (P.s < sAt(id)) detour = [sAt(id) - 1.5, sAt(id) + 1.5]; } if (id === 'dock') later(0.7, () => { audio.lock(); lorry.on = false; world.dock.set(0, 'green'); });
 }
 const lorry = { on: true, v: 0, go: false };   // the truck with your last box: engine running, not locked to the dock
 function stepLorry(dt, me) {
+  if (!site.hazards.dock) return;
   if (lorry.go) { lorry.v = Math.min(5, lorry.v + dt * 1.5); world.dock.set(world.dock.gone + lorry.v * dt, 'red'); }
   audio.lorry(lorry.on ? clamp(1 - (Math.hypot(me.x - site.hazards.dock.x, me.z - site.size.z) - 2) / 13, 0, 1) ** 2 * clamp(1 - world.dock.gone / 14, 0, 1) : 0, lorry.v);
 }
+function hearBelts(me) { if (!world.belts) return; let v = 0, w = 0; for (const [x0, x1, z, run] of world.belts) { const d = clamp(1 - (Math.hypot(me.x - clamp(me.x, x0, x1), me.z - z) - 1) / 8, 0, 1) ** 2; if (d * run() > v * w) { v = d; w = run(); } } audio.belts(v, w); }
 function closeDock() { audio.door(); tween(1.5, k => { world.openDoor.position.y = 3.05 * (1 - ease(k)); }, () => { world.dayLight.visible = false; }); }
 function finishGate() { gate.done = true; gate = null; hint(''); scanner(); }
 
@@ -214,7 +224,7 @@ function grips(c, l, r) {
 }
 // two people: one at each end of the box. a = the direction from the box to this person, n = the side of the box that came out of the rack first
 function endGrips(c, a, l, r) {
-  const { g, p } = c, n = { x: c.nx, z: c.nz }, k = clamp(g * 2, 0, 1), m = clamp(g * 2 - 1, 0, 1), pt = (v, u, t) => v.set(p.x + a.x * u + n.x * t, p.y - c.h * 0.3, p.z + a.z * u + n.z * t);
+  const { g, p } = c, n = { x: c.nx, z: c.nz }, k = clamp(g * 2, 0, 1), m = clamp(g * 2 - 1, 0, 1), pt = (v, u, t) => v.set(p.x + a.x * u + n.x * t, p.y - (c.h < 0.2 ? 0.01 : c.h * 0.3), p.z + a.z * u + n.z * t);
   const right = -a.x * n.z + a.z * n.x, one = right > 0 ? r : l, two = right > 0 ? l : r;
   pt(one, lerp(c.L / 2 - 0.06, c.L / 2 + 0.036, k), lerp(c.W / 2 + 0.036, 0.115, m)); pt(two, c.L / 2 + 0.036, lerp(c.W / 2 - 0.07, -0.115, span(g, 0, 1)));
 }
@@ -243,8 +253,8 @@ function walkUp(c, out, gap = 0.4) {   // walk to the box, bend your knees and t
   return [all, k => { const t = k * all; stride(r, ease(Math.min(1, t / dur))); P.yaw = y0 + turn * ease(Math.min(1, t / Math.min(0.8, dur))); c.reach = ease(clamp((t - dur + 0.3) / 0.6, 0, 1)); }];
 }
 function liftAlone(b) {
-  const p = gate.pick, out = p.out, c = pickUp(b, out), home = c.p.clone(), shelf = !!p.want, kg = p.kg, unsafe = !!p.dock && !reported.has('dock'), slot = cart.userData.slots[boxesDone];
-  const far = p.dock ? 0 : shelf ? 0.4 : 0.45, hold = c.d / 2 + 0.2, y = CHEST + (0.3 - c.h) / 2; c.g = shelf ? 0 : 1;
+  const p = gate.pick, out = p.out, c = pickUp(b, out), home = c.p.clone(), shelf = !!(p.want || p.wall), kg = p.kg, unsafe = !!p.dock && !reported.has('dock'), slot = cart.userData.slots[boxesDone];
+  const far = p.dock ? 0 : p.jam ? 0.3 : shelf ? 0.4 : 0.45, hold = c.d / 2 + 0.2, y = CHEST + (0.3 - c.h) / 2; c.g = shelf ? 0 : 1;
   const pull = () => {   // slide it out towards you; halfway your hands move from the corners to the sides
     taken(b); c.stage = 'pull'; const a = here(), q = standAt({ x: home.x + out.x * far, z: home.z + out.z * far }, c, out, 0.24);
     return [far ? (kg ? 0.65 : 0.5) : 0.01, k => { const e = ease(k), m = far ? span(k, 0.3, 1) : 0; c.p.set(home.x + out.x * far * e, home.y + 0.012 * Math.min(1, k * 4), home.z + out.z * far * e); step2(lerp(a.x, q.x, m), lerp(a.z, q.z, m)); if (shelf) c.g = span(k, 0.5, 1); }];
@@ -252,6 +262,7 @@ function liftAlone(b) {
     if (unsafe) { lorry.go = true; audio.air(); }
     c.stage = 'lift'; const a = c.p.clone(), q = here(), z = { x: q.x - out.x * hold, z: q.z - out.z * hold }; return [kg ? 0.85 : 0.6, k => { const e = ease(k), m = span(k, 0.25, 1); c.p.set(lerp(a.x, z.x, m), lerp(a.y, y, e), lerp(a.z, z.z, m)); }];
   };
+  if (p.jam && !reported.has('jam')) { seq([() => walkUp(c, out)], () => pinch(b, c, home, out)); return; }
   seq([() => walkUp(c, out), pull, up], () => {
     if (unsafe) { stumble(b, hold); return; }
     c.stage = 'carry'; const dx = cart.position.x - b.position.x, dz = cart.position.z - b.position.z, side = dx * Math.cos(P.cartYaw) - dz * Math.sin(P.cartYaw) < 0 ? 1 : -1, r = route(here(), onCart(side * 0.72, Math.min(slot[2], -0.8))), f0 = c.f;
@@ -323,7 +334,7 @@ const wr = new V3();
 /* ---- how do you lift this one? ---- */
 const heavy = kg => kg > site.lift.alone, fill = s => s.replace('{kg}', gate.pick.kg).replace('{max}', site.lift.alone);
 function openLift(b, wrong) {
-  mode = 'lift'; release(); hint(''); unlock(); audio.scan(); const kg = gate.pick.kg; $('#lTitle').textContent = t.liftQ; $('#lKg').textContent = kg + ' kg'; $('#lKg').className = heavy(kg) ? 'heavy' : '';
+  mode = 'lift'; release(); hint(''); unlock(); audio.scan(); const kg = gate.pick.kg; $('#lTitle').textContent = gate.pick.bags ? t.liftQBag : t.liftQ; $('#lKg').textContent = kg + ' kg'; $('#lKg').className = heavy(kg) ? 'heavy' : '';
   for (const el of document.querySelectorAll('#lift [data-how]')) { const how = el.dataset.how; el.querySelector('span').textContent = t['lift_' + how]; if (!wrong) el.disabled = false; if (wrong === how) el.disabled = true; el.onclick = () => { $('#lift').hidden = true; mode = 'play'; lock(); lift(b, how); }; }
   $('#lift').hidden = false;
 }
@@ -332,6 +343,17 @@ function lift(b, how) {
   if (first && results.lift !== 'no') { marks.lift = rec.length; liftAt = b.userData.home.p; if (!good) { results.lift = 'no'; liftBad = heavy(kg) ? 'Heavy' : 'Back'; } else if (site.picks.filter(p => p.kg).every(p => lifts[p.id])) results.lift = 'ok'; }
   if (!good) { strain(b, how); return; }
   audio.good(); if (!heavy(kg)) { gate.how = 'knees'; toast(how === 'two' ? t.liftToo : t.liftGood, fill(how === 'two' ? t.liftTooText : t.liftKnees)); } else { gate.how = 'two'; toast(t.liftGood, fill(t.liftTwo)); } takeBox(b);
+}
+function pinch(b, c, home, out) {   // the belt was still running: it takes the crate and your hands along
+  results.jam = 'no'; reported.add('jam'); dots.find(d => d.id === 'jam').state = 'sent'; marks.jam = rec.length; c.back = false; audio.grab(); const q0 = here(), y = home.y;
+  seq([
+    () => [0.45, k => { c.p.set(home.x + out.x * 0.05 * Math.sin(k * 22) * k, y + 0.006 * Math.sin(k * 47), home.z + out.z * 0.05 * Math.sin(k * 22) * k); P.shake = 0.004 * k; }],
+    () => { audio.shock(); audio.strain(); navigator.vibrate?.([60, 40, 150]); flash(); return [0.22, k => { const e = k * k; c.p.set(home.x - out.x * 0.24 * e, y, home.z - out.z * 0.24 * e); step2(q0.x - out.x * 0.1 * e, q0.z - out.z * 0.1 * e, 9); P.shake = 0.05; }]; },
+    () => { audio.lock(); world.jam.set(false); return [0.5, k => { P.shake = (1 - k) * 0.03; c.reach = 1 - 0.6 * ease(k); step2(lerp(q0.x - out.x * 0.1, q0.x + out.x * 0.12, ease(k)), lerp(q0.z - out.z * 0.1, q0.z + out.z * 0.12, ease(k)), 9); }, () => { P.shake = 0; }]; }, () => [0.5, () => {}],
+  ], () => modal('hand', t.jamT, t.jamX, () => {
+    const r0 = c.reach, r = route(here(), ...around(here()).slice(0, -1), base()), y0 = P.yaw, l = gate.pick.look, w = base(), turn = wrap(yawTo(l.x - w.x, l.z - w.z) - y0); c.still = false; c.pitch = pitchTo(l); toast(t.jamOff);
+    tween(Math.max(0.6, r.len / 1.8), k => { stride(r, ease(k)); P.yaw = y0 + turn * ease(k); c.reach = r0 * (1 - span(k, 0, 0.5)); }, () => { b.position.copy(home); b.rotation.y = b.userData.home.y; letGo(); b.userData.edge.visible = true; });
+  }));
 }
 function strain(b, how) {   // the wrong way: it hurts, or the box does not move
   const tooHeavy = heavy(gate.pick.kg), out = gate.pick.out, c = pickUp(b, out), home = c.p.clone(), up = tooHeavy ? 0.03 : 0.16, from = here(); c.g = 1; c.back = how === 'back';
@@ -347,40 +369,44 @@ function strain(b, how) {   // the wrong way: it hurts, or the box does not move
 }
 
 /* ---- at the entrance: put on what is needed here ---- */
+const dress = () => { const on = id => world.gear.items.some(m => m.userData.item === id && m.userData.worn); hands.userData.dress(on('gloves'), on('shirt')); };
 const gearName = id => id[0].toUpperCase() + id.slice(1);
 function wear(m) {
-  const u = m.userData, o = u.obj, n = gearName(u.item); if (u.worn) return;
+  const u = m.userData, o = u.obj, n = gearName(u.item), Q = 0.8; if (u.worn) return;   // Q: how long the moves take
   if (!u.ok) { audio.wrong(); toast(t['g' + n], t['x' + n], 'bad'); tween(0.4, k => { o.position.z = u.home.z + Math.sin(k * 22) * 0.025 * (1 - k); }); return; }
-  u.worn = true; P.frozen = true; hint(''); const boots = u.item === 'boots', away = P.back.x, from = { x: here().x + away, z: here().z }, near = { x: site.gear.x + (boots ? 0.92 : 0.69), z: u.home.z }, y0 = P.yaw, p0 = P.pitch, hold = new V3();
-  feet(from.x, from.z); P.back.x = 0; const c = carry = { loose: true, held: true, p: new V3(), reach: 0, stage: 'wear' }, past = { x: 1.0, z: from.z }, r = route(here(), past, near), side = boots ? 0.155 : 0.15;
+  u.worn = true; P.frozen = true; hint(''); const boots = u.item === 'boots', gloves = u.item === 'gloves', away = P.back.x, from = { x: here().x + away, z: here().z }, near = { x: site.gear.x + (boots ? 0.92 : 0.69), z: u.home.z }, y0 = P.yaw, p0 = P.pitch, hold = new V3();
+  feet(from.x, from.z); P.back.x = 0; const c = carry = { loose: true, held: true, p: new V3(), reach: 0, stage: 'wear' }, past = { x: 1.0, z: from.z }, r = route(here(), past, near), side = boots ? 0.155 : u.item === 'muffs' ? 0.125 : gloves ? 0.1 : 0.15;
   const hands2 = () => { hold.copy(o.position); hold.y += boots ? 0.16 : -0.13; c.p.copy(hold); gl.set(hold.x + (boots ? 0.02 : 0.03), hold.y, hold.z + side); gr.set(gl.x, hold.y, hold.z - side); };   // you face the wall: left is towards + z
-  hands2(); const walk = Math.max(0.5, r.len / 1.5), go = wrap(Math.PI / 2 - y0), steps = [
-    () => [walk + 0.2, k => { const t = k * (walk + 0.2); stride(r, ease(Math.min(1, t / walk))); P.yaw = y0 + go * ease(Math.min(1, t / walk)); c.reach = ease(clamp((t - walk + 0.35) / 0.55, 0, 1)); }, () => audio.cloth()],
+  hands2(); const walk = Math.max(0.5, r.len / 1.5) * Q, go = wrap(Math.PI / 2 - y0), steps = [
+    () => [walk + 0.15, k => { const t = k * (walk + 0.15); stride(r, ease(Math.min(1, t / walk))); P.yaw = y0 + go * ease(Math.min(1, t / walk)); c.reach = ease(clamp((t - walk + 0.35) / 0.55, 0, 1)); }, () => audio.cloth()],
     ...boots ? [
-      () => { const a = o.position.clone(), turn = wrap(P.yaw + Math.PI / 2 - o.rotation.y), r0 = o.rotation.y; return [1.15, k => { const e = span(k, 0.1, 0.6), low = span(k, 0.4, 1); o.position.set(lerp(a.x, near.x - 0.2, e), lerp(a.y, 0, low) + Math.sin(Math.PI * clamp(k / 0.55, 0, 1)) * 0.1, a.z); o.rotation.y = r0 + turn * e; step2(near.x + 0.16 * span(k, 0.1, 0.5), near.z); hands2(); }, () => audio.thud()]; },
-      () => [0.3, k => { c.reach = 1 - ease(k); c.p.y = lerp(0.1, 0.7, k); }],
-      () => { audio.step(); later(0.3, () => audio.step()); const a = here(); return [0.6, k => { step2(lerp(a.x, near.x - 0.02, ease(k)), near.z, 9); c.pitch = lerp(-0.9, p0, ease(k)); if (k > 0.55) o.visible = false; }]; },
+      () => { const a = o.position.clone(), turn = wrap(P.yaw + Math.PI / 2 - o.rotation.y), r0 = o.rotation.y; return [1.15 * Q, k => { const e = span(k, 0.1, 0.6), low = span(k, 0.4, 1); o.position.set(lerp(a.x, near.x - 0.2, e), lerp(a.y, 0, low) + Math.sin(Math.PI * clamp(k / 0.55, 0, 1)) * 0.1, a.z); o.rotation.y = r0 + turn * e; step2(near.x + 0.16 * span(k, 0.1, 0.5), near.z); hands2(); }, () => audio.thud()]; },
+      () => [0.3 * Q, k => { c.reach = 1 - ease(k); c.p.y = lerp(0.1, 0.7, k); }],
+      () => { audio.step(); later(0.25, () => audio.step()); const a = here(); return [0.6 * Q, k => { step2(lerp(a.x, near.x - 0.02, ease(k)), near.z, 9); c.pitch = lerp(-0.9, p0, ease(k)); if (k > 0.55) o.visible = false; }]; },
     ] : [
-      () => { const a = o.position.clone(), b = { x: near.x - 0.36, y: 1.6 }; return [0.6, k => { const e = span(k, 0.2, 1); o.position.set(lerp(a.x, b.x, e), a.y + 0.05 * span(k, 0, 0.25) + (b.y - a.y - 0.05) * e, a.z); step2(near.x + 0.12 * e, near.z); hands2(); }]; },   // off its hanger, in front of you
-      () => { const a = o.position.clone(); audio.cloth(); c.pitch = -0.12; return [0.55, k => { const e = ease(k); o.position.set(lerp(a.x, here().x + 0.05, e * e), a.y + 0.42 * Math.sin(Math.min(1, k * 1.25) * Math.PI / 2), a.z); hands2(); }, () => { o.visible = false; }]; },   // over your head
-      () => [0.35, k => { c.reach = 1 - ease(k); }],
+      () => { const a = o.position.clone(), b = { x: near.x - 0.36, y: gloves ? 1.42 : 1.6 }; return [0.6 * Q, k => { const e = span(k, 0.2, 1); o.position.set(lerp(a.x, b.x, e), a.y + 0.05 * span(k, 0, 0.25) + (b.y - a.y - 0.05) * e, a.z); step2(near.x + 0.12 * e, near.z); hands2(); }]; },   // off its hanger, in front of you
+      () => { const a = o.position.clone(); audio.cloth(); if (gloves) return [0.6 * Q, k => { const e = ease(k); if (k > 0.45 && o.visible) { o.visible = false; dress(); } hold.set(a.x - 0.02, a.y - 0.14, a.z); c.p.copy(hold); const w = side - 0.05 * Math.sin(Math.PI * e); gl.set(hold.x + 0.03, hold.y + 0.03 * Math.sin(k * 9), hold.z + w); gr.set(gl.x, hold.y - 0.03 * Math.sin(k * 9), hold.z - w); }]; c.pitch = -0.12; return [0.55 * Q, k => { const e = ease(k); o.position.set(lerp(a.x, here().x + 0.05, e * e), a.y + 0.42 * Math.sin(Math.min(1, k * 1.25) * Math.PI / 2), a.z); hands2(); }, () => { o.visible = false; dress(); }]; },   // over your head
+      () => [0.35 * Q, k => { c.reach = 1 - ease(k); }],
     ],
   ];
   seq(steps, () => {
     world.gear.ticks[u.item].visible = true; const all = world.gear.items.every(i => !i.userData.ok || i.userData.worn), y1 = P.yaw, a = here(), h = base(), back = route(a, past, { x: all ? h.x : h.x + away, z: h.z }), turn = all ? wrap(heading(P.s) - y1) : wrap(yawTo(world.gear.look.x - h.x - away, world.gear.look.z - h.z) - y1); c.pitch = all ? -0.06 : p0;
     if (all) { audio.good(); toast(t.gearDone, t.gearDoneText); finishGate(); }
-    tween(Math.max(0.7, back.len / 1.5), k => { stride(back, ease(k)); P.yaw = y1 + turn * span(k, 0.1, 1); P.back.x = 0; }, () => { if (!all) P.back.x = away; letGo(); });
+    tween(Math.max(0.7, back.len / 1.5) * Q, k => { stride(back, ease(k)); P.yaw = y1 + turn * span(k, 0.1, 1); P.back.x = 0; }, () => { if (!all) P.back.x = away; letGo(); });
   });
 }
 
 /* ---- the two kinds of accident that almost happen ---- */
 function flash() { $('#vignette').classList.add('on'); later(0.35, () => $('#vignette').classList.remove('on')); }
 function nearMiss(c) {
-  c.near = true; c.truck.hold = true; marks[c.id] = rec.length; P.v = P.vo = 0; P.frozen = true; audio.shock(); audio.horn(); navigator.vibrate?.([60, 40, 120]); flash();
-  const q = here(), y0 = P.yaw, turn = wrap(yawTo(c.truck.x - q.x, c.truck.z - q.z) - y0), p0 = P.pitch;
-  tween(0.32, k => { P.yaw = y0 + turn * ease(k); P.pitch = lerp(p0, 0.04, k); P.shake = (1 - k) * 0.05; }, () => later(0.65, () => modal('warn', t.nearT, { corner: t.nearCorner, reverse: t.nearReverse }[c.id] || t.nearCross, () => {
-    const s0 = P.s, back = Math.min(s0, c.lineS - 0.35), y1 = P.yaw, home = wrap(heading(back) - y1); tween(0.8, k => { P.s = lerp(s0, back, ease(k)); P.yaw = y1 + home * ease(k); }, () => { P.yaw = wrap(P.yaw); P.frozen = false; c.truck.hold = false; });
-  })));
+  c.near = true; c.truck.hold = true; marks[c.id] = rec.length; P.v = P.vo = 0; P.frozen = true; audio.shock(); if (!c.truck.hoist) audio.horn(); navigator.vibrate?.([60, 40, 120]); flash();
+  const q = here(), y0 = P.yaw, over = c.truck.hoist, h = heading(P.s), p0 = P.pitch, turn = wrap((over ? h : yawTo(c.truck.x - q.x, c.truck.z - q.z)) - y0), fall = ahead(q, h, 2.0);
+  tween(0.32, k => { P.yaw = y0 + turn * ease(k); P.pitch = lerp(p0, over ? 0.45 : 0.04, k); P.shake = (1 - k) * 0.05; }, () => {
+    if (over) { world.drop(fall.x, fall.z); later(0.12, () => tween(0.42, k => { P.pitch = lerp(0.45, -0.62, k * k); })); later(0.5, () => audio.thud()); }   // you see it come down in front of your cart
+    later(over ? 1.5 : 0.65, () => modal('warn', t.nearT, t['near' + SPOTS[c.id]?.key] || t.nearCross, () => {
+    const s0 = P.s, back = Math.min(s0, c.lineS - 0.35), y1 = P.yaw, p1 = P.pitch, home = wrap(heading(back) - y1); tween(0.8, k => { P.s = lerp(s0, back, ease(k)); P.yaw = y1 + home * ease(k); if (over) P.pitch = lerp(p1, -0.05, ease(k)); }, () => { P.yaw = wrap(P.yaw); P.frozen = false; c.truck.hold = false; });
+  }));
+  });
 }
 function stumble(b, hold) {   // the red light was not reported: the truck drives off while you stand on the edge with the box
   results.dock = 'no'; reported.add('dock'); dots.find(d => d.id === 'dock').state = 'sent'; const d = site.hazards.dock, c = carry, f0 = c.f, y0 = P.yaw, q = here(), D = site.size.z; c.stage = 'carry'; c.pitch = -0.62;
@@ -403,14 +429,14 @@ function warn(me, nose) {
     const b = c.truck; if (b.state !== 'run' || c.done) continue;
     const dx = b.x - me.x, dz = b.z - me.z, dist = Math.hypot(dx, dz), along = -(dx * b.dir.x + dz * b.dir.z); if (dist > 13 || along < -1) continue;   // too far to hear, or already past you
     const soon = along / b.cfg.speed < 3, red = b.hold || (soon && c !== behind && (inFront(b, me, -1, 99, 1.7) || inFront(b, nose, -1, 99, 1.3) || (P.v > 0.5 && P.s > c.lineS - 1.2)));
-    if (!now || red > now.red || (red === now.red && dist < now.dist)) now = { id: c.id || 'behind', red, dist, a: wrap(yawTo(dx, dz) - P.yaw), back: b.cfg.reversing };
+    if (!now || red > now.red || (red === now.red && dist < now.dist)) now = { id: c.id || 'behind', kind: b.cfg.kind, red, dist, a: wrap(yawTo(dx, dz) - P.yaw), back: b.cfg.reversing };
   }
   const el = $('#alert'), edge = $('#edge'), key = now ? now.id + (now.red ? '!' : '') : '';
   if (key !== warned) { if (now && !buzzed.has(key) && !buzzed.has(now.id + '!')) { buzzed.add(key); navigator.vibrate?.(now.red ? [90, 50, 90] : 70); } if (!now) { el.classList.remove('on'); edge.className = ''; } warned = key; warnDir = now ? warnDir : ''; }
   if (!now) return;
   const half = Math.min(0.6, Math.atan(Math.tan(camera.fov * Math.PI / 360) * camera.aspect)), off = Math.abs(now.a), keep = d => warnDir === d ? 0.15 : 0, dir = off < half + keep('mid') ? 'mid' : off > 2.3 - keep('rear') ? 'rear' : now.a > 0 ? 'left' : 'right'; warnDir = dir;
   el.className = `on ${dir}${now.red ? ' red' : ''}`; edge.className = `${dir}${now.red ? ' red' : ''}`; el.querySelector('.dir').style.transform = `rotate(${(-now.a * 57.3).toFixed(0)}deg)`;
-  const word = now.back ? t.aBack : { mid: t.aAhead, rear: t.aBehind, left: t.aLeft, right: t.aRight }[dir]; if (el.dataset.w !== word) { el.dataset.w = word; el.querySelector('b').textContent = t.aTruck; el.querySelector('span').textContent = word; }
+  const word = now.back ? t.aBack : { mid: t.aAhead, rear: t.aBehind, left: t.aLeft, right: t.aRight }[dir]; const said = (now.kind || '') + word; if (el.dataset.w !== said) { el.dataset.w = said; el.querySelector('b').textContent = now.kind ? t['a' + now.kind[0].toUpperCase() + now.kind.slice(1)] : t.aTruck; icon(el.querySelectorAll('use')[1], now.kind || 'truck'); el.querySelector('span').textContent = word; }
 }
 
 /* ---- one step of the walk ---- */
@@ -442,19 +468,20 @@ function play(dt) {
 
   const me = here(), nose = ahead(q, P.cartYaw, NOSE - 0.1);
   for (const c of crossings) stepCrossing(c, me, nose, dt);
-  if (behind.state === 'wait' && gate?.id === site.passBehind.at && playT - gate.t0 > 0.3) { behind.state = 'run'; behind.truck.state = 'run'; behind.truck.obj.visible = true; }
+  if (behind.state === 'wait' && gate?.id === PB.at && playT - gate.t0 > 0.3) { behind.state = 'run'; behind.truck.state = 'run'; behind.truck.obj.visible = true; }
   const give = inFront(behind.truck, me, 1.5, 6.5, 1.5) || inFront(behind.truck, nose, 1.5, 6.5, 1.1); if (give && !behind.truck.hold) audio.horn(); behind.truck.hold = give;
   for (const c of [...crossings, behind]) stepTruck(c, dt);
-  if (behind.state === 'run') { const b = behind.truck, d = Math.hypot(b.x - me.x, b.z - me.z), gap = Math.max(0, Math.abs(b.z - me.z) - 0.55); if (!P.frozen && Math.abs(b.x - me.x) < 6 && Math.abs(wrap(yawTo(b.x - me.x, b.z - me.z) - P.yaw)) < 0.6) behind.seen = true; if (d < behind.min) { behind.min = d; behind.side = gap; behind.atShelf = gate?.id === site.passBehind.at; marks.behind = rec.length; } }
-  stepLorry(dt, me); hints(); warn(me, nose);
-  for (const [id, m] of [['rack', 9], ['exit', 8], ['load', 7]]) if (results[id] === undefined && P.s > sAt(id) + m) results[id] = 'no';
+  if (behind.state === 'run') { const b = behind.truck, d = Math.hypot(b.x - me.x, b.z - me.z), gap = Math.max(0, Math.abs(b.z - me.z) - 0.55); if (!P.frozen && Math.abs(b.x - me.x) < 6 && Math.abs(wrap(yawTo(b.x - me.x, b.z - me.z) - P.yaw)) < 0.6) behind.seen = true; if (d < behind.min) { behind.min = d; behind.side = gap; behind.atShelf = gate?.id === PB.at; marks.behind = rec.length; } }
+  stepLorry(dt, me); hearBelts(me); hints(); warn(me, nose);
+  for (const id of passing) if (results[id] === undefined && P.s > sAt(id) + SPOTS[id].pass) results[id] = 'no';
 
-  recT -= dt; if (recT <= 0) { recT += 0.1; rec.push({ x: me.x, z: me.z, yaw: P.yaw, v: Math.hypot(P.v, P.vo), cart: [q.x, q.z, P.cartYaw], dock: [world.openDoor.position.y, world.dock.gone, world.dock.color], box: held(), me: holds(), him: carry?.pair && !carry.held && carry.hr > 0.02 ? [...hl.toArray(), ...hr.toArray(), carry.hr] : null, help: world.helper.visible ? [world.helper.position.x, world.helper.position.z, world.helper.rotation.y] : null, trucks: trucks.map(t => t.obj.visible ? [t.x, t.z, t.speed] : null) }); }
-  for (const c of trucks) { const dx = c.x - me.x, dz = c.z - me.z, d = Math.hypot(dx, dz), a = wrap(yawTo(dx, dz) - P.yaw); if (c.obj.visible) audio.truck(c.id, d, -Math.sin(a), c.speed, c.cfg.reversing && c.state === 'run' && !c.hold, dt); }
+  recT -= dt; if (recT <= 0) { recT += 0.1; rec.push({ x: me.x, z: me.z, yaw: P.yaw, v: Math.hypot(P.v, P.vo), cart: [q.x, q.z, P.cartYaw], dock: [world.openDoor.position.y, world.dock.gone, world.dock.color], run: world.jam?.on, fix: world.fixes?.(), box: held(), me: holds(), him: carry?.pair && !carry.held && carry.hr > 0.02 ? [...hl.toArray(), ...hr.toArray(), carry.hr] : null, help: world.helper.visible ? [world.helper.position.x, world.helper.position.z, world.helper.rotation.y] : null, trucks: trucks.map(t => t.obj.visible ? [t.x, t.z, t.speed] : null) }); }
+  for (const c of trucks) { const dx = c.x - me.x, dz = c.z - me.z, d = Math.hypot(dx, dz), a = wrap(yawTo(dx, dz) - P.yaw); if (c.obj.visible) audio.truck(c.id, d, -Math.sin(a), c.speed, (c.cfg.reversing || c.hoist) && c.state === 'run' && !c.hold, dt); }
 }
+const passing = site.scored.filter(id => SPOTS[id].pass);
 // The forklift behind the shelf is not a scored situation: its driver sees you and gives way, and you cannot walk into its side.
 function inFront(b, q, from, to, wide) { if (b.state !== 'run') return false; const f = (q.x - b.x) * b.dir.x + (q.z - b.z) * b.dir.z, l = Math.abs((q.x - b.x) * b.dir.z - (q.z - b.z) * b.dir.x); return l < wide && f > from && f < to; }
-function blockedBy(b, s) { const q = beside(at(s + 0.25), heading(s), P.o); return inFront(b, q, -1.7, 2.6, 1.5) || inFront(b, ahead(q, heading(s), NOSE), -1.7, 2.6, 0.85); }
+function blockedBy(b, s) { const q = beside(at(s + 0.25), heading(s), P.o); const f = b.front + 0.5, r = -b.rear - 0.4; return inFront(b, q, r, f, 1.5) || inFront(b, ahead(q, heading(s), NOSE), r, f, 0.85); }
 function arrive(g) {
   gate = g; if (g.type === 'end') { finish(); return; } P.v = 0;
   const y0 = P.yaw, p0 = P.pitch, look = (yaw, pitch) => { const turn = wrap(yaw - y0); P.frozen = true; tween(0.45, k => { P.yaw = y0 + turn * ease(k); P.pitch = lerp(p0, pitch, ease(k)); }, () => { P.yaw = wrap(P.yaw); P.frozen = false; P.look = playT; }); };
@@ -470,7 +497,7 @@ function comesIntoView(c, q) {
 function stepCrossing(c, q, nose, dt) {
   if (c.state === 'wait' && P.s >= c.atS - c.cfg.lead) { c.state = 'run'; c.truck.state = 'run'; c.truck.obj.visible = true; }
   if (c.state !== 'run' || c.done) return;
-  const b = c.truck, front = c.cfg.reversing ? 1.35 : 2.1, rear = c.cfg.reversing ? 2.1 : 1.3;
+  const b = c.truck, front = c.cfg.reversing ? 1.35 : b.front, rear = c.cfg.reversing ? 2.1 : b.rear;
   if (!c.near && Math.abs(P.v) < 0.12 && P.s > c.lineS - 2.6 && P.s < c.lineS + 0.55) c.stop += dt;
   if (!c.near && !P.frozen && b.state === 'run' && (inFront(b, q, -rear, front + 0.9, 1.05) || inFront(b, nose, -rear, front + 0.9, 0.7))) { nearMiss(c); return; }
   if (!c.seen && b.state === 'run' && comesIntoView(c, q)) c.seen = true;
@@ -482,7 +509,7 @@ function stepTruck(c, dt) {
   const b = c.truck; if (b.state === 'wait') return;
   const left = b.len - b.d, want = b.hold || b.state === 'end' ? 0 : b.cfg.reversing ? Math.min(b.cfg.speed, Math.max(0.25, left * 1.4)) : b.cfg.speed;
   b.speed = b.hold ? 0 : b.speed + clamp(want - b.speed, -6 * dt, (b.cfg.parked ? 6 : 99) * dt); b.d += b.speed * dt; b.obj.userData.roll(b.speed * dt * (b.cfg.reversing ? -1 : 1));
-  if (b.d >= b.len) { b.d = b.len; b.state = 'end'; b.speed = 0; if (!b.cfg.reversing) b.obj.visible = false; }
+  if (b.d >= b.len) { b.d = b.len; b.state = 'end'; b.speed = 0; if (!b.cfg.reversing && !b.hoist) b.obj.visible = false; }
   const dr = b.obj.userData.driver; if (b.cfg.reversing && b.state === 'end' && !c.done) dr.wave(playT); else if (c.done) dr.rest();
   dr.look(b.cfg.reversing && b.speed > 0.05 ? eye.set(b.x + b.dir.x * 5 - b.dir.z, 1.2, b.z + b.dir.z * 5 + b.dir.x) : Math.hypot(b.x - camera.position.x, b.z - camera.position.z) < 7 ? camera.position : null); dr.tick(dt);   // looks where the truck goes, and at you when you are near
   placeTruck(b);
@@ -491,7 +518,7 @@ function hints() {
   if (P.frozen) { hint(''); return; }
   if (gate?.type === 'gear') hint(t.gearHint);
   else if (gate?.type === 'film') hint(pc ? t.filmD : t.film);
-  else if (gate?.type === 'pick') { const p = gate.pick; if (p.want) hint(playT - (gate.wrongT ?? -9) < 1.8 ? t.wrong : t.order, 'label'); else hint(gate.id === 'pick5' && !reported.has('dock') ? t.dockQ : gate.pick.kg ? t.grabKg : t.grab); }
+  else if (gate?.type === 'pick') { const p = gate.pick; if (p.want) hint(playT - (gate.wrongT ?? -9) < 1.8 ? t.wrong : t.order, 'label'); else hint(p.dock && !reported.has('dock') ? t.dockQ : p.jam && !reported.has('jam') ? t.jamQ : p.bags ? t.grabKgBag : p.kg ? t.grabKg : t.grab); }
   else if (!gates[1].done) hint(P.turned < 0.9 && P.s < 0.4 ? `${t.trLook}. ${TD('howLook')}` : TD('trWalk'));
   else { const c = crossings[0]; hint(!c.done && P.s > c.lineS - 4.4 && P.s < c.atS ? t.cross : ''); }
 }
@@ -504,8 +531,7 @@ let doneAt = new Date();
 function showEnd() {
   mode = 'end'; const ok = site.scored.filter(id => results[id] === 'ok').length, m = Math.floor(playT / 60), sec = String(Math.floor(playT % 60)).padStart(2, '0');
   $('#eScore').textContent = t.score.replace('{n}', ok).replace('{m}', site.scored.length); $('#eText').textContent = ok === site.scored.length ? t.scoreAll : t.scoreSome; const list = $('#eList'); list.replaceChildren();
-  const pics = { lift: 'lift', rack: 'rack', corner: 'corner', exit: 'exit', load: 'load', reverse: 'truck', dock: 'dock' }, names = { lift: t.nLift, rack: t.nRack, corner: t.nCorner, exit: t.nExit, load: t.nLoad, reverse: t.nReverse, dock: t.nDock };
-  for (const id of site.scored) { const li = document.createElement('li'), good = results[id] === 'ok'; if (good) li.className = 'ok'; li.innerHTML = `<svg><use href="#i-${pics[id]}"/></svg><span></span><svg><use href="#i-${good ? 'ok' : 'no'}"/></svg>`; li.querySelector('span').textContent = names[id]; list.append(li); }
+  for (const id of site.scored) { const li = document.createElement('li'), good = results[id] === 'ok'; if (good) li.className = 'ok'; li.innerHTML = `<svg><use href="#i-${SPOTS[id].pic}"/></svg><span></span><svg><use href="#i-${good ? 'ok' : 'no'}"/></svg>`; li.querySelector('span').textContent = t['n' + SPOTS[id].key]; list.append(li); }
   const abc = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789', rnd = crypto.getRandomValues(new Uint8Array(4)); $('#eCode small').textContent = t.code; $('#eCode b').textContent = `D${ok}-${[...rnd].map(n => abc[n % abc.length]).join('')}`; $('#eAgain').textContent = t.again; $('#eSend span').textContent = t.send;
   const row = (id, name, value) => { $(id).hidden = !value; $(id + ' dt').textContent = name; $(id + ' dd').textContent = value; };
   $('#cTitle').textContent = t.cert; row('#cWho', t.cWho, $('#whoIn').value.trim().replace(/\s+/g, ' ')); row('#cDate', t.cDate, new Intl.DateTimeFormat(lang === 'en' ? 'en-GB' : lang, { dateStyle: 'long', timeStyle: 'short' }).format(doneAt = new Date())); row('#cSite', t.cSite, site.name);
@@ -514,8 +540,8 @@ function showEnd() {
 // The employee sends the result with the app they choose themselves. Nothing goes through us and nothing is stored.
 // The message is in the first language of the site: the team leader has to be able to read it.
 function resultText() {
-  const l = site.languages[0], T = TEXT[l], ok = site.scored.filter(id => results[id] === 'ok').length, who = $('#whoIn').value.trim().replace(/\s+/g, ' '), name = { lift: T.nLift, rack: T.nRack, corner: T.nCorner, exit: T.nExit, load: T.nLoad, reverse: T.nReverse, dock: T.nDock };
-  return { title: [T.cert, who || site.name].join(' - '), text: [T.cert, '', ...(who ? [`${T.cWho}: ${who}`] : []), `${T.cDate}: ${new Intl.DateTimeFormat(l === 'en' ? 'en-GB' : l, { dateStyle: 'long', timeStyle: 'short' }).format(doneAt)}`, `${T.cSite}: ${site.name}`, T.score.replace('{n}', ok).replace('{m}', site.scored.length), '', ...site.scored.map(id => `${results[id] === 'ok' ? '✓' : '✗'} ${name[id]}`), '', `Code: ${$('#eCode b').textContent}`].join('\n') };
+  const l = site.languages[0], T = textOf(l), ok = site.scored.filter(id => results[id] === 'ok').length, who = $('#whoIn').value.trim().replace(/\s+/g, ' ');
+  return { title: [T.cert, who || site.name].join(' - '), text: [T.cert, '', ...(who ? [`${T.cWho}: ${who}`] : []), `${T.cDate}: ${new Intl.DateTimeFormat(l === 'en' ? 'en-GB' : l, { dateStyle: 'long', timeStyle: 'short' }).format(doneAt)}`, `${T.cSite}: ${site.name}`, T.score.replace('{n}', ok).replace('{m}', site.scored.length), '', ...site.scored.map(id => `${results[id] === 'ok' ? '✓' : '✗'} ${T['n' + SPOTS[id].key]}`), '', `Code: ${$('#eCode b').textContent}`].join('\n') };
 }
 $('#eSend').onclick = async () => {
   audio.tick(); const r = resultText(), mail = () => { location.href = `mailto:?subject=${encodeURIComponent(r.title)}&body=${encodeURIComponent(r.text.replace(/\n/g, '\r\n'))}`; };
@@ -536,9 +562,9 @@ let menuT = 0, slow = 0, lastMode;
 function step(dt) {
   if (mode !== lastMode) { lastMode = mode; applyFov(); document.body.dataset.mode = mode; }
   for (const w of [...tweens]) { if (mode === 'pause') break; w.t += dt; const k = Math.min(1, w.t / w.dur); if (k >= 1) tweens.splice(tweens.indexOf(w), 1); w.fn(k); if (k >= 1) w.end?.(); }
-  world.live(dt, mode === 'play' ? camera.position : null); if (world.helper.visible && mode !== 'pause') world.helper.userData.tick(dt); if (mode === 'play') play(dt);
+  world.live(dt, mode === 'play' ? camera.position : null, trucks); if (world.helper.visible && mode !== 'pause') world.helper.userData.tick(dt); if (mode === 'play') play(dt);
   if (mode === 'replay' || mode === 'end') { replay.step(dt, mode === 'end'); return; }
-  if (mode === 'menu') { menuT += dt; camera.position.set(19.6 + Math.sin(menuT * 0.12) * 0.5, 1.9, 24.9); camera.rotation.set(-0.02, 0.62 + Math.sin(menuT * 0.1) * 0.12, 0); return; }
+  if (mode === 'menu') { const m = site.menu || { x: 19.6, z: 24.9, yaw: 0.62 }; menuT += dt; camera.position.set(m.x + Math.sin(menuT * 0.12) * 0.5, m.y ?? 1.9, m.z); camera.rotation.set(m.pitch ?? -0.02, m.yaw + Math.sin(menuT * 0.1) * 0.12, 0); return; }
   if (mode !== 'pause') body(dt); const q = here(), ln = P.lean || 0; q.x -= Math.sin(P.yaw) * ln; q.z -= Math.cos(P.yaw) * ln; const sh = P.shake || 0, b = P.bob / 0.72 * Math.PI; if (gate?.type === 'pick' && mode === 'play') for (const o of gate.pick.boxes) if (!o.userData.taken) o.material.emissiveIntensity = o.userData.edge.visible && !P.frozen ? 0.1 + Math.sin(playT * 5) * 0.1 : 0;
   P.stepBack = lerp(P.stepBack || 0, gate?.pick?.want && !P.frozen ? 0.45 : 0, 1 - Math.exp(-dt * 5));
   P.back = { x: (P.back?.x || 0) + ((gate?.type === 'gear' && !carry ? (camera.aspect < 1 ? 1.0 : 0.95) : 0) - (P.back?.x || 0)) * (1 - Math.exp(-dt * 5)) };
@@ -552,7 +578,7 @@ function frame(now) {
   if (mode === 'play' && !document.hidden) { slow = rawDt > 0.036 ? slow + rawDt : Math.max(0, slow - rawDt * 2); if (slow > 2.5 && ratio > 0.85) { slow = 0; ratio = Math.max(0.8, ratio * 0.78); renderer.setPixelRatio(ratio); resize(); } }   // slower phones: a little less sharp, still smooth
 }
 // For tests: run the demo without waiting for real time (see tools/).
-window.demo = { manual: false, step(dt, n = 1) { for (let i = 0; i < n; i++) step(dt); renderer.render(scene, camera); }, get P() { return P; }, get mode() { return mode; }, get gate() { return gate; }, get gates() { return gates; }, get results() { return results; }, get rec() { return rec; }, get marks() { return marks; }, get pc() { return pc; }, get locked() { return locked; }, get reported() { return reported; }, get carry() { return carry; }, me: here, rig: () => holds(), get lifts() { return lifts; },
+window.demo = { manual: false, texts: textOf, step(dt, n = 1) { for (let i = 0; i < n; i++) step(dt); renderer.render(scene, camera); }, get P() { return P; }, get mode() { return mode; }, get gate() { return gate; }, get gates() { return gates; }, get results() { return results; }, get rec() { return rec; }, get marks() { return marks; }, get pc() { return pc; }, get locked() { return locked; }, get reported() { return reported; }, get carry() { return carry; }, me: here, rig: () => holds(), get lifts() { return lifts; },
   crossings, behind, world, camera, renderer, scene, replay, dots, hands, cart, boxes, heading, sAt, total, setHold, report, unreport(id) { reported.delete(id); delete results[id]; dots.find(d => d.id === id).state = ''; }, takeBox, tapAt: act, look, begin, showEnd, reset, site, audio, keys };
 reset(); texts(); resize(); step(0); await loading(0.97, 6);
 await Promise.race([renderer.compileAsync(scene, camera), new Promise(r => setTimeout(r, 8000))]); renderer.render(scene, camera); await loading(1, 0.15); document.body.classList.remove('loading');
